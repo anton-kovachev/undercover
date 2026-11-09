@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: "e2e",
   outputDir: "e2e/test-results",
   reporter: "list",
-  use: { baseURL: "http://localhost:5173" },
+  use: { baseURL: "http://localhost:3000" },
   webServer: [
     {
       command: "uv run -m uvicorn backend.main:app --port 8000",
@@ -12,8 +12,8 @@ export default defineConfig({
       reuseExistingServer: true,
     },
     {
-      command: "npx vite dashboard --port 5173 --strictPort",
-      url: "http://localhost:5173",
+      command: "npx next dev dashboard --port 3000",
+      url: "http://localhost:3000",
       reuseExistingServer: true,
     },
   ],

@@ -1,0 +1,81 @@
+:root {
+  --indigo: #002395;
+  --marigold: #ffc145;
+  --moon-stone: #fff8e5;
+  --cerulean: #49a4c2;
+  --raspberry: #e92525;
+  --sea-green: #2e9e83;
+  --coral: #f4845f;
+  --midnight: #073b4c;
+  --sea-mist: #cdd8db;
+
+  --page: #f0f4f5;
+  --panel: #ffffff;
+  --ink: var(--midnight);
+  --ink-soft: #3f6372;
+  --accent: var(--indigo);
+  --sea-green-text: #1b6e5a;
+  --marigold-text: #8a5a00;
+  --coral-text: #b24a2b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #04232e;
+    --panel: #000000;
+    --ink: var(--sea-mist);
+    --ink-soft: #94a9b0;
+    --accent: #8fa8ff;
+    --sea-green-text: #6fd3b9;
+    --marigold-text: #ffd479;
+    --coral-text: #ffa88c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family:
+    "Instrument Sans Variable", "Instrument Sans", system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+a {
+  color: var(--accent);
+}
+
+code,
+.mono {
+  font-family: "JetBrains Mono Variable", "JetBrains Mono", monospace;
+}
+
+.tagline {
+  font-family: "Instrument Serif", serif;
+  font-size: 1.25rem;
+  color: var(--ink-soft);
+}
+
+.panel {
+  background: var(--panel);
+  border-radius: 1rem;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}

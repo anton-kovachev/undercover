@@ -8,17 +8,27 @@
   "scripts": {
     "prepare": "lefthook install && playwright install chromium",
     "dev": "concurrently -k -n backend,dashboard npm:dev:backend npm:dev:dashboard",
-    "dev:backend": "uv run -m uvicorn backend.main:app --reload --reload-dir backend",
-    "dev:dashboard": "vite dashboard",
-    "format": "uv run ruff format && prettier --write -u dashboard e2e *.config.*",
-    "check": "npm run check:python && npm run check:ts && npm run e2e",
+    "dev:backend": "uv run -m uvicorn backend.main:app --reload --reload-dir backend --reload-dir agent",
+    "dev:dashboard": "next dev dashboard --port 3000",
+    "format": "uv run ruff format && prettier --write -u dashboard e2e scripts *.config.*",
+    "check": "npm run check:python && npm run check:ts && npm run test:components && npm run e2e",
     "check:python": "uv run ruff format --check && uv run ruff check && pyright && uv run pytest -q",
-    "check:ts": "prettier --check -u dashboard e2e *.config.* && eslint dashboard e2e *.config.* && tsc && vitest run --root dashboard --coverage",
-    "e2e": "playwright test"
+    "check:ts": "prettier --check -u dashboard e2e scripts *.config.* && eslint dashboard e2e scripts *.config.* && tsc && vitest run --root dashboard --coverage",
+    "e2e": "playwright test",
+    "dev:development": "node scripts/with-env.mjs development npm run dev",
+    "build": "next build dashboard",
+    "start": "node scripts/with-env.mjs production npm run build && node scripts/with-env.mjs production concurrently -k -n backend,dashboard npm:start:backend npm:start:dashboard",
+    "start:backend": "uv run -m uvicorn backend.main:app --host 0.0.0.0 --port 8000",
+    "start:dashboard": "next start dashboard --port 3000",
+    "test:components": "cypress run --component --project dashboard"
   },
   "dependencies": {
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "@fontsource-variable/instrument-sans": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource/instrument-serif": "^5.3.0",
+    "next": "^16.4.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -28,10 +38,10 @@
     "@types/node": "^26.6.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.1",
     "@vitest/coverage-v8": "^5.0.2",
     "@vitest/eslint-plugin": "^1.6.27",
     "concurrently": "^10.0.5",
+    "cypress": "^16.2.1",
     "eslint": "^10.11.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-jsx-a11y-x": "^0.2.0",
@@ -46,11 +56,11 @@
     "pyright": "^1.1.414",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.70.1",
-    "vite": "^8.3.1",
     "vitest": "^5.0.2"
   },
   "allowScripts": {
     "lefthook": false,
-    "fsevents": false
+    "fsevents": false,
+    "cypress@16.2.1": true
   }
 }

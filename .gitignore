@@ -25,9 +25,12 @@ htmlcov/
 .ipynb_checkpoints/
 *.ipynb_checkpoints
 
-# Node and the Vite dashboard
+# Node and the Next.js dashboard
 node_modules/
-.vite/
+.next/
+next-env.d.ts
+cypress/videos/
+cypress/screenshots/
 *.tsbuildinfo
 npm-debug.log*
 yarn-error.log*

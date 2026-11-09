@@ -14,7 +14,7 @@ pre-commit:
           - run: npm run check:python
 
     - name: typescript
-      glob: ["{dashboard,e2e}/**", "*.config.*"]
+      glob: ["{dashboard,e2e,scripts}/**", "*.config.*"]
       group:
         piped: true
         jobs:

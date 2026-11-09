@@ -11,7 +11,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: ["**/dist", "**/coverage"] },
+  { ignores: ["**/dist", "**/coverage", "**/.next", "**/next-env.d.ts"] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
@@ -39,21 +39,21 @@ export default defineConfig(
     },
   },
   {
-    files: ["**/*.js"],
+    files: ["**/*.js", "**/*.mjs"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
   },
   {
-    files: ["dashboard/src/**/*.tsx"],
+    files: ["dashboard/**/*.tsx"],
     extends: [
       reactHooks.configs.flat["recommended-latest"],
       jsxA11y.configs.recommended,
-      reactRefresh.configs.vite,
+      reactRefresh.configs.next,
     ],
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ["dashboard/src/**/*.test.tsx"],
+    files: ["dashboard/**/*.test.{ts,tsx}"],
     extends: [vitest.configs.recommended],
   },
   {
