@@ -28,6 +28,7 @@ htmlcov/
 # Node and the Next.js dashboard
 node_modules/
 .next/
+.next-e2e/
 next-env.d.ts
 cypress/videos/
 cypress/screenshots/

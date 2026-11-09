@@ -11,7 +11,15 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: ["**/dist", "**/coverage", "**/.next", "**/next-env.d.ts"] },
+  {
+    ignores: [
+      "**/dist",
+      "**/coverage",
+      "**/.next",
+      "**/.next-e2e",
+      "**/next-env.d.ts",
+    ],
+  },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

@@ -149,12 +149,12 @@ Todo:
 6. Review against `CODE_STANDARDS.md`: typing everywhere, no needless defensive code, small single-purpose modules.
 
 Success criteria:
-- [ ] `npm run e2e` passes with every flow above covered.
-- [ ] `npm run check` passes end to end with no thresholds lowered and no rules disabled.
-- [ ] Coverage is at least 80% for both Python and TypeScript.
-- [ ] `docs/STATUS.md` describes every feature and the run commands for local, development and production.
-- [ ] `README.md` has the sections listed above, and following its setup and run instructions on a clean checkout gets the backend, dashboard and agent running (every command in it is run once to verify).
-- [ ] Work is committed phase by phase through the pre-commit hook, with no `--no-verify` and no push.
+- [x] `npm run e2e` passes with every flow above covered.
+- [x] `npm run check` passes end to end with no thresholds lowered and no rules disabled.
+- [x] Coverage is at least 80% for both Python and TypeScript.
+- [x] `docs/STATUS.md` describes every feature and the run commands for local, development and production.
+- [x] `README.md` has the sections listed above, and following its setup and run instructions on a clean checkout gets the backend, dashboard and agent running (every command in it is run once to verify).
+- [x] Work is committed phase by phase through the pre-commit hook, with no `--no-verify` and no push.
 
 ## Out of scope (per the spec)
 

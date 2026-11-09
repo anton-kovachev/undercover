@@ -11,5 +11,10 @@
     "types": ["node", "cypress"]
   },
   "include": ["dashboard", "e2e", "scripts", "*.config.ts"],
-  "exclude": ["node_modules", "dashboard/.next", "dashboard/coverage"]
+  "exclude": [
+    "node_modules",
+    "dashboard/.next",
+    "dashboard/.next-e2e",
+    "dashboard/coverage"
+  ]
 }

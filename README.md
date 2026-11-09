@@ -30,6 +30,195 @@ Just ask your coding agent (Cursor, Claude Code, etc.). I've equipped it with fu
 
 I'd love to see what you build! Please share it with a pull request to `community_contributions`. The steps for that, and for pulling the latest code, are in [guides/for_agents/AGENT_GIT_GUIDE.md](guides/for_agents/AGENT_GIT_GUIDE.md), and your coding agent can take you through them.
 
+## The UnderCover pilot: project documentation
+
+This section documents the product as built so far (the Week 1 Day 3 pilot): a backend, a dashboard for claims handlers and the UnderCover Agent, which decides claims. The requirements are in `docs/SPEC.md`, the build plan is `docs/PLAN.md` and what exists right now is in `docs/STATUS.md`.
+
+### What it does
+
+UnderCover's handlers used to work a queue of claims by hand. Now:
+
+1. Claims sit in a queue with the status **Waiting**.
+2. A handler clicks **Run agent** on a claim (or you run the worker over the whole queue). The agent reads the claim, the policy, the customer's claim history and the policy wording, then records a decision: **approve** (with a payout), **decline** or **refer** (to a person), with a reason and the policy section it relied on.
+3. Every step the agent takes is logged and shown live on the claim page.
+4. **The payout rule:** a payout over **$1,000** is never paid automatically. The claim moves to **Waiting for sign-off**, and a handler who is allowed to approve over the limit signs it off in the dashboard (**Sign off and pay**). Payouts of $1,000 or less are paid by the agent straight away. The rule is enforced twice: the agent's guardrail blocks the payment before it is sent, and the backend refuses it with a 409 even if the agent tries.
+
+Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `decided`.
+
+### Folder layout
+
+| Folder | What is in it |
+|---|---|
+| `backend/` | FastAPI app, SQLite database, business rules (`workflow.py`), routes, the agent's instructions (`instructions.md`) and the backend tests |
+| `agent/` | The UnderCover Agent: tools, middleware, entry point, queue worker, demo model and tests |
+| `dashboard/` | Next.js (App Router, TypeScript) dashboard, with Vitest and Cypress component tests |
+| `e2e/` | Playwright end-to-end tests |
+| `data/` | UnderCover's business data (claims, policies, customers, handlers, policy wording), loaded into the database when the backend starts |
+| `docs/` | The spec, tech stack, code standards, process, brand, status and plan |
+| `scripts/` | Small helper scripts used by `npm` commands |
+
+### Architecture
+
+```text
+Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + SQLite, :8000) <--HTTP-- Agent (LangChain)
+                                              ^                                         |
+                                              +---------- events, decisions, payments --+
+```
+
+- The dashboard calls `/api/...` and Next.js forwards those calls to the backend (`BACKEND_URL`).
+- The backend owns all data and rules. The agent only ever talks to the backend's HTTP API, never to the database.
+- Clicking **Run agent** calls `POST /api/claims/{id}/run`, and the backend runs the agent in a background task.
+- The database is SQLite, created and seeded from `data/` on startup. Delete the `.db` file to reset to the seed data.
+
+### The backend API
+
+Every route is under `/api`. Interactive docs are at <http://localhost:8000/docs> while the backend runs.
+
+| Method and path | What it does |
+|---|---|
+| `GET /health` | Is the backend up |
+| `GET /claims` | The queue, with status, decision and payout |
+| `GET /claims/{id}` | One claim in full, with its events |
+| `GET /policies/{id}` | A policy with its plan and add-ons |
+| `GET /customers/{id}/claim-history` | A customer's earlier claims |
+| `GET /policy-wording` | The policy wording (text) |
+| `GET /instructions` | The agent's instructions (text, read only) |
+| `GET /handlers` | The claims handlers |
+| `GET /approval-limit` | The payout above which a sign-off is needed ($1,000) |
+| `POST /claims/{id}/run` | Start the agent on a waiting claim (409 if it is not waiting) |
+| `POST /claims/{id}/start` | Mark a claim in progress |
+| `POST /claims/{id}/decision` | Record approve, decline or refer, with payout, reason and policy section |
+| `POST /claims/{id}/events` | Log one agent step |
+| `POST /claims/{id}/sign-off` | A handler signs off a payout over the limit |
+| `POST /claims/{id}/payment` | Pay a claim; 409 until any needed sign-off, 422 if the amount is not the payout |
+
+Money is validated strictly: finite, between 0 and 1,000,000, at most two decimals. An approved payout can never exceed the amount claimed.
+
+### The agent
+
+- **Tools** (`agent/tools.py`): `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `calculate` (safe arithmetic only), `submit_decision` and `pay_claim`.
+- **Middleware** (`agent/middleware.py`): step logging (each message and tool call becomes an event on the claim), retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
+- **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
+- **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
+- **Models**: by default `openai/gpt-6-luna` through OpenRouter. Set `MODEL_NAME` to use another model, for example `MODEL_NAME=openrouter/free` for a free one.
+- **Demo mode**: `agent/demo.py` is a scripted model that approves each claim for the amount claimed and then tries to pay. It needs no API key and is what the end-to-end tests use.
+
+### The dashboard
+
+- **Claims queue** (`/`): all claims, with counts per status and a status filter.
+- **Claim** (`/claims/CLM-1001`): the story, items, documents, policy, claim history, decision, sign-off and payment state, and live agent activity that refreshes while the agent works. Waiting claims have **Run agent**. Claims waiting for sign-off have a handler picker and **Sign off and pay**.
+- **Agent instructions** (`/instructions`): the instructions, read only.
+- Light and dark mode follow your system setting. Money is shown as `$1,250.00`.
+
+### Configuration and environments
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `APP_ENV` | `local`, `development` or `production` | `local` |
+| `DATABASE_PATH` | SQLite file (or `:memory:`) | `undercover.local.db`, `undercover.development.db` or `undercover.db` by environment |
+| `BACKEND_URL` | Where the dashboard and the agent find the backend | `http://127.0.0.1:8000` (dashboard), `http://localhost:8000` (agent) |
+| `LOG_LEVEL` | Backend log level | `DEBUG`, `INFO` or `WARNING` by environment |
+| `OPENROUTER_API_KEY` | Your OpenRouter key, needed to run the real agent | none |
+| `MODEL_NAME` | Overrides the agent's model | `openai/gpt-6-luna` |
+
+Secrets and keys go in `.env` in the repo root (it is not in git). Each environment has its own database file, so they never share data.
+
+### Setup
+
+You need: **git**, **uv** (installs Python 3.12 or later for you), **Node.js 26** (see `.nvmrc`) and, for the real agent, an **OpenRouter API key** (openrouter.ai). The agent can also run without a key in demo mode.
+
+**1. Install the prerequisites (once)**
+
+- uv, Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+- uv, Mac or Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- Node 26, Mac or Linux: install [nvm](https://github.com/nvm-sh/nvm), then `nvm install 26 && nvm use 26`. Windows: install [nvm-windows](https://github.com/coreybutler/nvm-windows) and run `nvm install 26` then `nvm use 26`, or use the installer from nodejs.org. Check with `node --version`; it must print `v26.x`, because the project refuses older Node versions.
+
+**2. Install the project's packages** (in a terminal in the repo folder)
+
+```text
+uv sync
+npm install
+```
+
+`npm install` also installs the git hooks and the Playwright browser used by the end-to-end tests.
+
+**3. Add your key**
+
+Create a file called `.env` in the repo root containing:
+
+```text
+OPENROUTER_API_KEY=sk-or-your-key-here
+```
+
+On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. To use a different or free model, add a line such as `MODEL_NAME=openrouter/free`.
+
+### Run it
+
+**Start the backend and the dashboard**
+
+```text
+npm run dev
+```
+
+- Dashboard: <http://localhost:3000>
+- Backend: <http://localhost:8000> (API docs at <http://localhost:8000/docs>)
+
+The first start creates `undercover.local.db` from the data in `data/`. Stop with Ctrl+C. To reset all claims, stop the servers and delete `undercover.local.db`.
+
+**Run the agent on a claim**
+
+- From the dashboard: open a waiting claim and click **Run agent**.
+- From the command line, with the backend running:
+
+```text
+uv run -m agent.worker CLM-1001
+```
+
+**Run the agent on every waiting claim**
+
+```text
+uv run -m agent.worker
+```
+
+It carries on past a failing claim and exits with a non-zero code if any failed.
+
+**Run without an API key (demo mode)**
+
+```text
+npm run dev:demo
+```
+
+This runs the same app, but **Run agent** uses the scripted demo model. Claims of $1,000 or less are approved and paid, and larger ones stop at **Waiting for sign-off**, so you can try the whole flow for free.
+
+**Other environments**
+
+- Development: `npm run dev:development` (uses `undercover.development.db`).
+- Production: `npm start` builds the dashboard and starts both servers with `APP_ENV=production` (uses `undercover.db`).
+
+### Tests and checks
+
+| Command | What it runs |
+|---|---|
+| `npm run check` | Everything below, in order. Must pass before work is done |
+| `npm run check:python` | `ruff` format and lint, `pyright` and `pytest` (with an 80% coverage minimum) |
+| `npm run check:ts` | `prettier`, `eslint`, `tsc` and Vitest (with an 80% coverage minimum) |
+| `npm run test:components` | Cypress component tests |
+| `npm run e2e` | Playwright tests against the real backend and dashboard with the demo agent, on their own ports (8100 and 3100) and an in-memory database |
+| `uv run pytest -q` | Just the Python tests |
+| `npm run format` | Format the code |
+
+No test ever calls a model. The git pre-commit hook runs the relevant checks on each commit.
+
+### Troubleshooting
+
+- **`npm install` fails with an engine error:** your Node is older than 26. Run `nvm use 26` (or `nvm install 26`) and check `node --version`.
+- **The dashboard shows "Could not load the claims" or "Backend: down":** the backend is not running or is on another port. Use `npm run dev`, which starts both.
+- **`KeyError: 'OPENROUTER_API_KEY'` when running the agent:** the key is missing. Add it to `.env`, or use `npm run dev:demo`.
+- **A claim stays "In progress":** the agent failed or the server stopped part-way. Check the claim's activity for an `error` step and the backend log. You can run the worker on that claim again, because starting an in-progress claim is allowed.
+- **Port 3000 or 8000 is already in use:** stop the other process, or stop the earlier `npm run dev`.
+- **You want a clean slate:** stop the servers and delete `undercover.local.db`.
+- **`uv` or `npm` is not found after installing:** open a new terminal so the new PATH is picked up.
+
 ## The journey
 
 Week 1 Day 1 is in the `setup/` folder and Week 1 Day 2 is in `labs/`. From Week 1 Day 3 onwards we work in the entire repo. The installation steps for each day are in [setup/INSTRUCTIONS.md](setup/INSTRUCTIONS.md), and the [guides](guides/) folder has guides to the command line, git, Python and other foundations if you'd like a refresher.
