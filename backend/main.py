@@ -9,14 +9,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend.database import Database
-from backend.routes import claims, reference, workflow
+from backend.routes import agent, claims, reference, workflow
+from backend.runner import AgentRunner, run_real_agent
 from backend.seed import seed
 from backend.settings import DATA_DIR, Settings, load_settings
 from backend.workflow import WorkflowError
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the app for the given settings, or for the environment's."""
+def create_app(
+    settings: Settings | None = None, runner: AgentRunner = run_real_agent
+) -> FastAPI:
+    """Build the app for the given settings and agent runner."""
     settings = settings or load_settings()
 
     @asynccontextmanager
@@ -29,9 +32,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.close()
 
     app = FastAPI(title="UnderCover", lifespan=lifespan)
+    app.state.runner = runner
     app.include_router(claims.router)
     app.include_router(reference.router)
     app.include_router(workflow.router)
+    app.include_router(agent.router)
 
     @app.exception_handler(WorkflowError)
     def workflow_error(_: Request, error: WorkflowError) -> JSONResponse:

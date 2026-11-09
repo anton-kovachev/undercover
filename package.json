@@ -15,6 +15,7 @@
     "check:python": "uv run ruff format --check && uv run ruff check && pyright && uv run pytest -q",
     "check:ts": "prettier --check -u dashboard e2e scripts *.config.* && eslint dashboard e2e scripts *.config.* && tsc && vitest run --root dashboard --coverage",
     "e2e": "playwright test",
+    "dev:demo": "concurrently -k -n backend,dashboard \"uv run -m uvicorn backend.demo_app:app --reload --reload-dir backend --reload-dir agent\" npm:dev:dashboard",
     "dev:development": "node scripts/with-env.mjs development npm run dev",
     "build": "next build dashboard",
     "start": "node scripts/with-env.mjs production npm run build && node scripts/with-env.mjs production concurrently -k -n backend,dashboard npm:start:backend npm:start:dashboard",

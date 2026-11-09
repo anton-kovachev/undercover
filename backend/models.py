@@ -184,6 +184,19 @@ class Company(BaseModel):
     payout_approval_limit: float
 
 
+class ApprovalLimit(BaseModel):
+    """The payout above which a handler must sign off."""
+
+    limit: float
+
+
+class RunStarted(BaseModel):
+    """A started agent run."""
+
+    claim_id: str
+    thread_id: str
+
+
 class TextDocument(BaseModel):
     """A document returned as text."""
 

@@ -52,7 +52,14 @@ class ClaimWorkflow:
         self._company = company
 
     def start(self, claim_id: str) -> Claim:
-        """Move a waiting claim to in progress."""
+        """Move a waiting claim to in progress; a claim already in progress stays."""
+        claim = self._load(claim_id)
+        if claim.status is ClaimStatus.IN_PROGRESS:
+            return claim
+        return self.start_run(claim_id)
+
+    def start_run(self, claim_id: str) -> Claim:
+        """Move a waiting claim to in progress, and refuse any other claim."""
         with self._db.transaction():
             claim = self._load(claim_id)
             self._require_status(claim, ClaimStatus.WAITING, "start")

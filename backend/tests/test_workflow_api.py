@@ -49,8 +49,15 @@ def test_start_moves_a_waiting_claim_to_in_progress(client: TestClient) -> None:
     assert response.json()["status"] == "in_progress"
 
 
-def test_start_twice_is_a_conflict(client: TestClient) -> None:
+def test_start_is_safe_to_repeat_while_in_progress(client: TestClient) -> None:
     client.post(f"/api/claims/{CLAIM}/start")
+    response = client.post(f"/api/claims/{CLAIM}/start")
+    assert response.status_code == 200
+    assert response.json()["status"] == "in_progress"
+
+
+def test_a_decided_claim_cannot_be_started(client: TestClient) -> None:
+    approve(client, 400)
     assert client.post(f"/api/claims/{CLAIM}/start").status_code == 409
 
 

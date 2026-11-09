@@ -2,9 +2,15 @@
 
 from fastapi import APIRouter, HTTPException
 
-from backend.dependencies import CustomersDep, HandlersDep, PoliciesDep
+from backend.dependencies import CompanyDep, CustomersDep, HandlersDep, PoliciesDep
 from backend.documents import read_instructions, read_policy_wording
-from backend.models import ClaimHistoryEntry, Handler, PolicyDetail, TextDocument
+from backend.models import (
+    ApprovalLimit,
+    ClaimHistoryEntry,
+    Handler,
+    PolicyDetail,
+    TextDocument,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -45,3 +51,9 @@ def get_instructions() -> TextDocument:
 def list_handlers(handlers: HandlersDep) -> list[Handler]:
     """List the claims handlers who can sign off payouts."""
     return handlers.list_all()
+
+
+@router.get("/approval-limit", operation_id="get_approval_limit")
+def get_approval_limit(company: CompanyDep) -> ApprovalLimit:
+    """Return the payout above which a handler must sign off."""
+    return ApprovalLimit(limit=company.get().payout_approval_limit)

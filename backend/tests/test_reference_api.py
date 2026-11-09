@@ -70,3 +70,7 @@ def test_handlers(client: TestClient) -> None:
         "HND-03",
     ]
     assert handlers[0]["name"] == "Dana Whitfield"
+
+
+def test_approval_limit(client: TestClient) -> None:
+    assert client.get("/api/approval-limit").json() == {"limit": 1000.0}

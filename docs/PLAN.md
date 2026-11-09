@@ -109,13 +109,13 @@ Todo:
 7. Because tests never call a model, run the real model by hand once, for a few claims, after the tests pass.
 
 Success criteria:
-- [ ] Stub-model tests cover each decision type and pass; no test needs `OPENROUTER_API_KEY`.
-- [ ] With the stub model deciding a $1,250 approval and then calling `pay_claim`, the guardrail blocks it and, with the guardrail removed in the test, the backend still returns 409.
-- [ ] `uv run -m agent.worker` with a stub model drains the waiting queue to `decided` and `waiting_for_sign_off`.
-- [ ] Manual: with the real key, `run("CLM-1001", "thread-1")` decides the claim, its events appear in `GET /api/claims/CLM-1001`, and the reason names a policy section.
-- [ ] Manual: running with `MODEL_NAME=openrouter/free` works without code changes.
-- [ ] The agent's code and prompt never read `data/evals/` (the Phase 2 guard test still passes).
-- [ ] `uv run pytest` passes with coverage of 80% or more.
+- [x] Stub-model tests cover each decision type and pass; no test needs `OPENROUTER_API_KEY`.
+- [x] With the stub model deciding a $1,250 approval and then calling `pay_claim`, the guardrail blocks it and, with the guardrail removed in the test, the backend still returns 409.
+- [x] `uv run -m agent.worker` with a stub model drains the waiting queue to `decided` and `waiting_for_sign_off`.
+- [x] Manual: with the real key, `run("CLM-1001", "thread-1")` decides the claim, its events appear in `GET /api/claims/CLM-1001`, and the reason names a policy section.
+- [x] Manual: running with `MODEL_NAME=openrouter/free` works without code changes.
+- [x] The agent's code and prompt never read `data/evals/` (the Phase 2 guard test still passes).
+- [x] `uv run pytest` passes with coverage of 80% or more.
 
 ## Phase 5: Dashboard
 

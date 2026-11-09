@@ -10,15 +10,20 @@ from backend.settings import Environment, Settings
 
 
 @pytest.fixture
-def app() -> FastAPI:
-    """A fresh app with an in-memory database."""
-    settings = Settings(
+def settings() -> Settings:
+    """Settings for an in-memory database."""
+    return Settings(
         environment=Environment.LOCAL,
         database_path=":memory:",
         backend_url="http://testserver",
         log_level="WARNING",
     )
-    return create_app(settings)
+
+
+@pytest.fixture
+def app(settings: Settings) -> FastAPI:
+    """A fresh app that never runs a real agent."""
+    return create_app(settings, runner=lambda claim_id, thread_id: None)
 
 
 @pytest.fixture
