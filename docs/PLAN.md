@@ -67,14 +67,14 @@ Todo:
 5. Unit tests per repository and route; edge cases: unknown ids (404), empty history, claims without items, restart does not duplicate rows.
 
 Success criteria:
-- [ ] `GET /api/claims` returns 25 claims, all `waiting`.
-- [ ] `GET /api/claims/CLM-1001` returns the story, items, documents and no decision yet.
-- [ ] `GET /api/policies/POL-2001` includes the plan limits; `GET /api/customers/CUS-3001/claim-history` returns only dates, types, outcomes and amounts (no email, phone, address or birth date).
-- [ ] `GET /api/claims/CLM-9999` returns 404.
-- [ ] Restarting the backend leaves 25 claims, not 50.
-- [ ] A test fails if any file under `backend/` or `agent/` references `data/evals`.
-- [ ] Every operation in `/openapi.json` has an `operation_id`, a summary, and no optional parameters (checked by a test).
-- [ ] `uv run pytest` passes with coverage of 80% or more.
+- [x] `GET /api/claims` returns 25 claims, all `waiting`.
+- [x] `GET /api/claims/CLM-1001` returns the story, items, documents and no decision yet.
+- [x] `GET /api/policies/POL-2001` includes the plan limits; `GET /api/customers/CUS-3001/claim-history` returns only dates, types, outcomes and amounts (no email, phone, address or birth date).
+- [x] `GET /api/claims/CLM-9999` returns 404.
+- [x] Restarting the backend leaves 25 claims, not 50.
+- [x] A test fails if any file under `backend/` or `agent/` references `data/evals`.
+- [x] Every operation in `/openapi.json` has an `operation_id`, a summary, and no optional parameters (checked by a test).
+- [x] `uv run pytest` passes with coverage of 80% or more.
 
 ## Phase 3: Backend actions and the payout rule
 
