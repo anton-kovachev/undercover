@@ -1,0 +1,45 @@
+from collections import Counter
+
+from fastapi.testclient import TestClient
+
+LIMIT = 1000
+
+
+def test_the_whole_queue_goes_through_the_workflow(client: TestClient) -> None:
+    claims = client.get("/api/claims").json()
+    for claim in claims:
+        base = f"/api/claims/{claim['claim_id']}"
+        client.post(f"{base}/start")
+        approved = claim["amount_claimed"] > 0 and claim["claim_id"] != "CLM-1002"
+        body = {
+            "decision": "approve" if approved else "refer",
+            "payout": claim["amount_claimed"] if approved else 0,
+            "reason": "Checked against the wording.",
+            "policy_section": "Section 1",
+        }
+        client.post(f"{base}/decision", json=body)
+
+    queue = client.get("/api/claims").json()
+    counts = Counter(claim["status"] for claim in queue)
+    needing_sign_off = [c for c in queue if c["status"] == "waiting_for_sign_off"]
+    assert counts["waiting"] == 0
+    assert counts["in_progress"] == 0
+    assert all(c["payout"] > LIMIT for c in needing_sign_off)
+
+    for claim in needing_sign_off:
+        base = f"/api/claims/{claim['claim_id']}"
+        assert (
+            client.post(f"{base}/payment", json={"amount": claim["payout"]}).status_code
+            == 409
+        )
+        assert (
+            client.post(f"{base}/sign-off", json={"handler_id": "HND-01"}).status_code
+            == 200
+        )
+        assert (
+            client.post(f"{base}/payment", json={"amount": claim["payout"]}).status_code
+            == 200
+        )
+
+    final = client.get("/api/claims").json()
+    assert {claim["status"] for claim in final} == {"decided"}

@@ -1,0 +1,162 @@
+"""The rules of how a claim moves from waiting to decided and gets paid."""
+
+from backend.claims import ClaimRepository, EventRepository, now
+from backend.database import Database
+from backend.models import (
+    Claim,
+    ClaimStatus,
+    DecisionRequest,
+    DecisionType,
+    Event,
+    EventRequest,
+    Payment,
+    PaymentRequest,
+    SignOffRequest,
+)
+from backend.reference import CompanyRepository, HandlerRepository
+
+NOT_FOUND = 404
+FORBIDDEN = 403
+CONFLICT = 409
+UNPROCESSABLE = 422
+
+
+class WorkflowError(Exception):
+    """A request the rules do not allow."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+def _cents(amount: float) -> float:
+    return round(amount, 2)
+
+
+class ClaimWorkflow:
+    """Applies the rules for starting, deciding, signing off and paying claims."""
+
+    def __init__(
+        self,
+        db: Database,
+        claims: ClaimRepository,
+        events: EventRepository,
+        handlers: HandlerRepository,
+        company: CompanyRepository,
+    ) -> None:
+        self._db = db
+        self._claims = claims
+        self._events = events
+        self._handlers = handlers
+        self._company = company
+
+    def start(self, claim_id: str) -> Claim:
+        """Move a waiting claim to in progress."""
+        with self._db.transaction():
+            claim = self._load(claim_id)
+            self._require_status(claim, ClaimStatus.WAITING, "start")
+            self._claims.set_status(claim_id, ClaimStatus.IN_PROGRESS)
+        return self._load(claim_id)
+
+    def record_decision(self, claim_id: str, request: DecisionRequest) -> Claim:
+        """Store the agent's decision and set the status it leads to."""
+        with self._db.transaction():
+            claim = self._load(claim_id)
+            self._require_status(claim, ClaimStatus.IN_PROGRESS, "decide")
+            self._validate_payout(claim, request)
+            self._claims.save_decision(claim_id, request, self._status_for(request))
+        return self._load(claim_id)
+
+    def record_event(self, claim_id: str, request: EventRequest) -> Event:
+        """Log a step on a claim."""
+        self._load(claim_id)
+        return self._events.add(claim_id, request.kind, request.message)
+
+    def sign_off(self, claim_id: str, request: SignOffRequest) -> Claim:
+        """Record a handler's sign-off of a payout over the limit."""
+        with self._db.transaction():
+            claim = self._load(claim_id)
+            self._require_status(claim, ClaimStatus.WAITING_FOR_SIGN_OFF, "sign off")
+            handler = self._handlers.get(request.handler_id)
+            if handler is None:
+                raise WorkflowError(
+                    NOT_FOUND, f"Handler {request.handler_id} not found"
+                )
+            if not handler.can_approve_over_limit:
+                raise WorkflowError(
+                    FORBIDDEN, f"{handler.name} cannot sign off payouts over the limit"
+                )
+            self._claims.save_sign_off(claim_id, handler.handler_id)
+            self._claims.set_status(claim_id, ClaimStatus.DECIDED)
+        self._events.add(claim_id, "sign_off", f"Signed off by {handler.name}")
+        return self._load(claim_id)
+
+    def pay(self, claim_id: str, request: PaymentRequest) -> Payment:
+        """Record a payment, unless the rules block it."""
+        try:
+            payment = self._pay(claim_id, request)
+        except WorkflowError as error:
+            if error.status_code == CONFLICT:
+                self._events.add(claim_id, "payment_blocked", error.message)
+            raise
+        self._events.add(claim_id, "payment", f"Paid ${payment.amount:,.2f}")
+        return payment
+
+    def _pay(self, claim_id: str, request: PaymentRequest) -> Payment:
+        with self._db.transaction():
+            claim = self._load(claim_id)
+            self._require_payable(claim, request.amount)
+            paid_at = now()
+            self._claims.save_payment(claim_id, request.amount, paid_at)
+        return Payment(claim_id=claim_id, amount=request.amount, paid_at=paid_at)
+
+    def _require_payable(self, claim: Claim, amount: float) -> None:
+        limit = self._company.get().payout_approval_limit
+        if _cents(amount) > limit and claim.signed_off_by is None:
+            raise WorkflowError(
+                CONFLICT,
+                f"A payout over ${limit:,.2f} needs a handler's sign-off first",
+            )
+        if claim.decision is not DecisionType.APPROVE:
+            raise WorkflowError(CONFLICT, "Only approved claims can be paid")
+        if claim.status is not ClaimStatus.DECIDED:
+            raise WorkflowError(CONFLICT, f"The claim is {claim.status}, not decided")
+        if claim.paid_amount is not None:
+            raise WorkflowError(CONFLICT, "The claim is already paid")
+        if _cents(amount) != claim.payout:
+            raise WorkflowError(
+                UNPROCESSABLE,
+                f"The amount must equal the approved payout of ${claim.payout:,.2f}",
+            )
+
+    def _status_for(self, request: DecisionRequest) -> ClaimStatus:
+        limit = self._company.get().payout_approval_limit
+        if request.decision is DecisionType.APPROVE and request.payout > limit:
+            return ClaimStatus.WAITING_FOR_SIGN_OFF
+        return ClaimStatus.DECIDED
+
+    def _validate_payout(self, claim: Claim, request: DecisionRequest) -> None:
+        if request.decision is DecisionType.APPROVE:
+            if request.payout <= 0:
+                raise WorkflowError(UNPROCESSABLE, "An approval needs a payout")
+            if request.payout > claim.amount_claimed:
+                claimed = claim.amount_claimed
+                raise WorkflowError(
+                    UNPROCESSABLE,
+                    f"The payout cannot exceed the ${claimed:,.2f} claimed",
+                )
+        elif request.payout != 0:
+            raise WorkflowError(UNPROCESSABLE, "Only an approval can have a payout")
+
+    def _load(self, claim_id: str) -> Claim:
+        claim = self._claims.get(claim_id)
+        if claim is None:
+            raise WorkflowError(NOT_FOUND, f"Claim {claim_id} not found")
+        return claim
+
+    def _require_status(self, claim: Claim, expected: ClaimStatus, action: str) -> None:
+        if claim.status is not expected:
+            raise WorkflowError(
+                CONFLICT, f"Cannot {action} a claim that is {claim.status}"
+            )

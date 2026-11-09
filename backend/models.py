@@ -16,7 +16,7 @@ def _whole_cents(amount: float) -> float:
 
 Money = Annotated[
     float,
-    Field(ge=0, le=MAX_AMOUNT, allow_inf_nan=False),
+    Field(ge=0, le=MAX_AMOUNT, allow_inf_nan=False, strict=True),
     AfterValidator(_whole_cents),
 ]
 

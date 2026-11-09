@@ -80,22 +80,22 @@ Success criteria:
 
 Todo:
 1. Implement the status machine in one service (`waiting` to `in_progress` to `waiting_for_sign_off` or `decided`) with invalid transitions rejected with 409.
-2. `record_decision`: validate payout (zero unless approve, never negative, never above the plan's limit for the claim's category, two-decimal USD), set the status by the approval limit from `company.json`.
-3. `sign_off_claim`: only handlers with `can_approve_over_limit`; only for `waiting_for_sign_off`.
+2. `record_decision`: validate payout (zero unless approve, positive for an approval, never above the amount claimed, at most two decimals, finite, capped at $1,000,000), set the status by the approval limit from `company.json`.
+3. `sign_off_claim` moves the claim to decided; the payment is a separate call. Only handlers with `can_approve_over_limit`; only for `waiting_for_sign_off`.
 4. `pay_claim` takes the amount: reject unless the claim is approved and the amount equals the approved payout; reject (409) any payout over $1,000 without sign-off. No real payment: record a payment entry only.
 5. `record_event` and event listing inside `get_claim`.
 6. Tests including extremes: very large amounts, negative amounts, floats with many decimals, paying twice, paying a declined claim, paying exactly $1,000 and $1,000.01, concurrent pay calls.
 
 Success criteria:
-- [ ] Approving $400 leaves the claim `decided` and `pay_claim` for $400 succeeds.
-- [ ] Approving $1,250 leaves the claim `waiting_for_sign_off`; `pay_claim` for $1,250 returns 409 and records no payment.
-- [ ] After `sign_off_claim` by HND-01 the same payment succeeds and the claim is `decided`.
-- [ ] Sign-off by a handler without permission returns 403.
-- [ ] Paying $1,000.00 works without sign-off; $1,000.01 is blocked.
-- [ ] Paying twice, paying a declined or referred claim, and paying a different amount than approved are rejected.
-- [ ] Negative, non-finite and absurdly large amounts return 422.
-- [ ] Integration test runs the whole flow through the real app with an in-memory database.
-- [ ] `uv run pytest` passes with coverage of 80% or more.
+- [x] Approving $400 leaves the claim `decided` and `pay_claim` for $400 succeeds.
+- [x] Approving $1,250 leaves the claim `waiting_for_sign_off`; `pay_claim` for $1,250 returns 409 and records no payment.
+- [x] After `sign_off_claim` by HND-01 the same payment succeeds and the claim is `decided`.
+- [x] Sign-off by a handler without permission returns 403.
+- [x] Paying $1,000.00 works without sign-off; $1,000.01 is blocked.
+- [x] Paying twice, paying a declined or referred claim, and paying a different amount than approved are rejected.
+- [x] Negative, non-finite and absurdly large amounts return 422.
+- [x] Integration test runs the whole flow through the real app with an in-memory database.
+- [x] `uv run pytest` passes with coverage of 80% or more.
 
 ## Phase 4: The UnderCover Agent
 

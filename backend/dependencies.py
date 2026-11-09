@@ -13,6 +13,7 @@ from backend.reference import (
     PolicyRepository,
     ReferenceStore,
 )
+from backend.workflow import ClaimWorkflow
 
 
 def get_database(request: Request) -> Database:
@@ -71,3 +72,17 @@ PoliciesDep = Annotated[PolicyRepository, Depends(get_policies)]
 CustomersDep = Annotated[CustomerRepository, Depends(get_customers)]
 HandlersDep = Annotated[HandlerRepository, Depends(get_handlers)]
 CompanyDep = Annotated[CompanyRepository, Depends(get_company)]
+
+
+def get_workflow(
+    db: DatabaseDep,
+    claims: ClaimsDep,
+    events: EventsDep,
+    handlers: HandlersDep,
+    company: CompanyDep,
+) -> ClaimWorkflow:
+    """Return the claim workflow."""
+    return ClaimWorkflow(db, claims, events, handlers, company)
+
+
+WorkflowDep = Annotated[ClaimWorkflow, Depends(get_workflow)]

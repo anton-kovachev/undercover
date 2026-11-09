@@ -4,12 +4,15 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from backend.database import Database
-from backend.routes import claims, reference
+from backend.routes import claims, reference, workflow
 from backend.seed import seed
 from backend.settings import DATA_DIR, Settings, load_settings
+from backend.workflow import WorkflowError
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,6 +31,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="UnderCover", lifespan=lifespan)
     app.include_router(claims.router)
     app.include_router(reference.router)
+    app.include_router(workflow.router)
+
+    @app.exception_handler(WorkflowError)
+    def workflow_error(_: Request, error: WorkflowError) -> JSONResponse:
+        return JSONResponse({"detail": error.message}, status_code=error.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(_: Request, error: RequestValidationError) -> JSONResponse:
+        problems = [
+            {"loc": problem["loc"], "msg": problem["msg"]} for problem in error.errors()
+        ]
+        return JSONResponse({"detail": problems}, status_code=422)
 
     @app.get("/api/health", operation_id="health")
     def health() -> dict[str, str]:
