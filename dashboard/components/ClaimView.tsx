@@ -1,0 +1,135 @@
+"use client";
+
+import { useCallback } from "react";
+import { api } from "../lib/api";
+import { decisionLabel, formatClaimType, formatMoney } from "../lib/format";
+import type { Claim, Handler } from "../lib/types";
+import { useFetch } from "../lib/useFetch";
+import { RunAgentButton, SignOffPanel } from "./ClaimActions";
+import { EventList } from "./EventList";
+import { HistoryPanel, PolicyPanel } from "./PolicyPanels";
+import { StatusBadge } from "./StatusBadge";
+
+// The agent can still be working after it decides, for example to pay.
+const isRunning = (claim: Claim) =>
+  claim.status === "in_progress" ||
+  ["tool_call", "tool_result"].includes(claim.events.at(-1)?.kind ?? "");
+
+function DecisionPanel({
+  claim,
+  handlers,
+}: Readonly<{ claim: Claim; handlers: Handler[] }>) {
+  const signedOffBy = handlers.find(
+    (handler) => handler.handler_id === claim.signed_off_by,
+  );
+  if (claim.decision === null) {
+    return <p>No decision yet.</p>;
+  }
+  return (
+    <dl>
+      <dt>Decision</dt>
+      <dd>{decisionLabel(claim.decision)}</dd>
+      <dt>Payout</dt>
+      <dd>{formatMoney(claim.payout ?? 0)}</dd>
+      <dt>Reason</dt>
+      <dd>{claim.reason}</dd>
+      <dt>Policy section</dt>
+      <dd>{claim.policy_section}</dd>
+      <dt>Sign-off</dt>
+      <dd>
+        {claim.signed_off_by === null
+          ? "Not signed off"
+          : (signedOffBy?.name ?? claim.signed_off_by)}
+      </dd>
+      <dt>Payment</dt>
+      <dd>
+        {claim.paid_amount === null
+          ? "Not paid"
+          : `${formatMoney(claim.paid_amount)} paid`}
+      </dd>
+    </dl>
+  );
+}
+
+function HandlerActions({
+  claim,
+  handlers,
+  reload,
+}: Readonly<{ claim: Claim; handlers: Handler[]; reload: () => void }>) {
+  if (claim.status === "waiting") {
+    return <RunAgentButton claimId={claim.claim_id} onStarted={reload} />;
+  }
+  if (claim.status === "waiting_for_sign_off") {
+    return <SignOffPanel claim={claim} handlers={handlers} onDone={reload} />;
+  }
+  return null;
+}
+
+export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
+  const load = useCallback(() => api.getClaim(claimId), [claimId]);
+  const { data: claim, error, reload } = useFetch(load, isRunning);
+  const { data: handlers } = useFetch(api.listHandlers);
+
+  if (error && !claim) {
+    return <p role="alert">Could not load the claim: {error}</p>;
+  }
+  if (!claim) {
+    return <p>Loading claim</p>;
+  }
+
+  return (
+    <div>
+      <div className="panel">
+        <h1>
+          {claim.claim_id} <StatusBadge status={claim.status} />
+        </h1>
+        <p className="tagline">{claim.summary}</p>
+        <p>
+          {formatClaimType(claim.claim_type)}, incident on {claim.incident_date}{" "}
+          in {claim.incident_location}. Claimed{" "}
+          {formatMoney(claim.amount_claimed)}.
+        </p>
+        <HandlerActions
+          claim={claim}
+          handlers={handlers ?? []}
+          reload={reload}
+        />
+      </div>
+
+      <div className="panel">
+        <h2>Decision</h2>
+        <DecisionPanel claim={claim} handlers={handlers ?? []} />
+      </div>
+
+      <div className="panel">
+        <h2>Agent activity</h2>
+        <EventList events={claim.events} />
+      </div>
+
+      <div className="panel">
+        <h2>Story</h2>
+        <p>{claim.story}</p>
+        <h3>Items</h3>
+        <ul>
+          {claim.items.map((item) => (
+            <li key={item.description}>
+              {item.description} ({item.category}): {formatMoney(item.amount)}
+            </li>
+          ))}
+        </ul>
+        <h3>Documents</h3>
+        {claim.documents.map((document) => (
+          <details key={document.name}>
+            <summary>
+              {document.name} ({document.type})
+            </summary>
+            <pre>{document.content}</pre>
+          </details>
+        ))}
+      </div>
+
+      <PolicyPanel policyId={claim.policy_id} />
+      <HistoryPanel customerId={claim.customer_id} />
+    </div>
+  );
+}

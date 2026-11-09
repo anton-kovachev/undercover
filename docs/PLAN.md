@@ -131,12 +131,12 @@ Todo:
 9. Vitest unit tests with an API stub, Cypress component tests for the table, status badge and event list.
 
 Success criteria:
-- [ ] Playwright MCP: the queue page lists 25 claims with statuses and correct counts.
-- [ ] Playwright MCP: opening CLM-1001 shows the claim in full, and after the agent runs, its decision, reason and activity steps.
-- [ ] Playwright MCP: a claim waiting for sign-off shows a sign-off button; after signing off as Dana Whitfield the status is decided.
-- [ ] Playwright MCP: the instructions page shows the text with no edit controls.
-- [ ] Playwright MCP: dark mode renders with the dark surface colors and readable text.
-- [ ] `npm run check:ts` passes with 80% coverage; `npx cypress run --component` passes.
+- [x] Playwright MCP: the queue page lists 25 claims with statuses and correct counts.
+- [x] Playwright MCP: opening CLM-1001 shows the claim in full, and after the agent runs, its decision, reason and activity steps.
+- [x] Playwright MCP: a claim waiting for sign-off shows a sign-off button; after signing off as Dana Whitfield the status is decided.
+- [x] Playwright MCP: the instructions page shows the text with no edit controls.
+- [x] Playwright MCP: dark mode renders with the dark surface colors and readable text.
+- [x] `npm run check:ts` passes with 80% coverage; `npx cypress run --component` passes.
 
 ## Phase 6: End-to-end tests, hardening and docs
 
