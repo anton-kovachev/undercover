@@ -60,7 +60,7 @@ Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `decided`.
 ### Architecture
 
 ```text
-Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + SQLite, :8000) <--HTTP-- Agent (LangChain)
+Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + SQLite, :8000) <--HTTP-- Agent (LangChain or Ollama)
                                               ^                                         |
                                               +---------- events, decisions, payments --+
 ```
@@ -100,7 +100,7 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 - **Middleware** (`agent/middleware.py`): step logging (each message and tool call becomes an event on the claim), retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
-- **Models**: by default `openai/gpt-6-luna` through OpenRouter. Set `MODEL_NAME` to use another model, for example `MODEL_NAME=openrouter/free` for a free one.
+- **Models**: by default the agent uses LangChain with `openai/gpt-6-luna` through OpenRouter. Set `MODEL_NAME` to use another OpenRouter model, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
 - **Demo mode**: `agent/demo.py` is a scripted model that approves each claim for the amount claimed and then tries to pay. It needs no API key and is what the end-to-end tests use.
 
 ### The dashboard
@@ -120,6 +120,8 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 | `LOG_LEVEL` | Backend log level | `DEBUG`, `INFO` or `WARNING` by environment |
 | `OPENROUTER_API_KEY` | Your OpenRouter key, needed to run the real agent | none |
 | `MODEL_NAME` | Overrides the agent's model | `openai/gpt-6-luna` |
+| `AGENT_RUNTIME` | Agent runtime: `langchain` or `ollama` | `langchain` |
+| `OLLAMA_MODEL` | Ollama model when `AGENT_RUNTIME=ollama` | `gemma3:1b` |
 
 Secrets and keys go in `.env` in the repo root (it is not in git). Each environment has its own database file, so they never share data.
 
@@ -150,7 +152,16 @@ Create a file called `.env` in the repo root containing:
 OPENROUTER_API_KEY=sk-or-your-key-here
 ```
 
-On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. To use a different or free model, add a line such as `MODEL_NAME=openrouter/free`.
+On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. To use a different or free OpenRouter model, add a line such as `MODEL_NAME=openrouter/free`.
+
+To run locally through Ollama instead, install and start Ollama, then run `ollama pull gemma3:1b` and add this to `.env`:
+
+```text
+AGENT_RUNTIME=ollama
+OLLAMA_MODEL=gemma3:1b
+```
+
+The Ollama runtime does not need `OPENROUTER_API_KEY`.
 
 ### Run it
 
@@ -214,6 +225,7 @@ No test ever calls a model. The git pre-commit hook runs the relevant checks on 
 - **`npm install` fails with an engine error:** your Node is older than 26. Run `nvm use 26` (or `nvm install 26`) and check `node --version`.
 - **The dashboard shows "Could not load the claims" or "Backend: down":** the backend is not running or is on another port. Use `npm run dev`, which starts both.
 - **`KeyError: 'OPENROUTER_API_KEY'` when running the agent:** the key is missing. Add it to `.env`, or use `npm run dev:demo`.
+- **Ollama agent cannot connect:** start the Ollama service and pull the configured model, for example `ollama pull gemma3:1b`. Check that `.env` has `AGENT_RUNTIME=ollama`.
 - **A claim stays "In progress":** the agent failed or the server stopped part-way. Check the claim's activity for an `error` step and the backend log. You can run the worker on that claim again, because starting an in-progress claim is allowed.
 - **Port 3000 or 8000 is already in use:** stop the other process, or stop the earlier `npm run dev`.
 - **You want a clean slate:** stop the servers and delete `undercover.local.db`.

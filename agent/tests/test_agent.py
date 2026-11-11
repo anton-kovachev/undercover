@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -155,3 +156,50 @@ def test_model_name(monkeypatch: pytest.MonkeyPatch) -> None:
     assert main.model().model_name == "openai/gpt-6-luna"
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert main.model().model_name == "openrouter/free"
+
+
+def test_ollama_runtime_uses_ollama_chat(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool_call = SimpleNamespace(
+        function=SimpleNamespace(
+            name="submit_decision",
+            arguments={
+                "claim_id": "CLM-1004",
+                "decision": "decline",
+                "payout": 0,
+                "reason": "Excluded by the wording.",
+                "policy_section": "Section 2",
+            },
+        )
+    )
+    replies = iter(
+        [
+            SimpleNamespace(
+                message=SimpleNamespace(content=None, tool_calls=[tool_call])
+            ),
+            SimpleNamespace(
+                message=SimpleNamespace(content="Declined.", tool_calls=None)
+            ),
+        ]
+    )
+    calls: list[dict[str, Any]] = []
+
+    def chat(**kwargs: Any) -> Any:  # noqa: ANN401
+        calls.append(kwargs)
+        return next(replies)
+
+    monkeypatch.setenv("AGENT_RUNTIME", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma3:1b")
+    monkeypatch.setattr(main.ollama, "chat", chat)
+
+    assert main.run("CLM-1004", "t8", client=http(client), retry_delay=0) == "Declined."
+    assert calls[0]["model"] == "gemma3:1b"
+    assert calls[0]["tools"][0]["type"] == "function"
+    assert claim(client, "CLM-1004")["decision"] == "decline"
+
+
+def test_agent_runtime_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_RUNTIME", "unknown")
+    with pytest.raises(ValueError, match="AGENT_RUNTIME"):
+        main.agent_runtime()
