@@ -149,7 +149,7 @@ Success criteria:
 - [ ] A failure on one claim does not stop later eligible claims from running.
 - [ ] The first retryable failure returns the claim to `waiting` with the expected exponential `next_attempt_at`; it is not selected before then.
 - [ ] A claim that fails twice is marked `left_for_handler`, has a visible reason and is not retried again by that run.
-- [ ] A configured sequence of provider/backend failures opens the circuit breaker, pauses new work, records the reason and makes only a controlled half-open probe after the cooldown.
+- [x] A configured sequence of provider/backend failures opens the circuit breaker, pauses new work, records the reason and makes only a controlled half-open probe after the cooldown.
 - [ ] The completion check detects a deliberately skipped eligible claim and processes it or records the run as incomplete.
 - [ ] A retry never produces a second decision or payment for a claim already completed by an earlier attempt.
 - [ ] `uv run -m agent.worker --cap 5` and `uv run -m agent.worker CLM-1001` work with a stub worker in tests.

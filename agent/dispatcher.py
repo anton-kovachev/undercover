@@ -9,7 +9,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from agent.api import BackendApi, backend_client
+from agent.api import BackendApi, BackendError, backend_client
 from agent.graph import DispatchControlError, run_durable
 from agent.main import current_model
 
@@ -24,6 +24,63 @@ class DispatchState(TypedDict):
     concurrency: int
     claims: list[dict[str, Any]]
     results: Annotated[list[dict[str, str]], operator.add]
+
+
+BREAKER_CATEGORIES = ("backend", "model")
+
+
+class BreakerOpenError(Exception):
+    """Signal that a dependency's circuit breaker refuses new work."""
+
+
+def failure_category(error: Exception) -> str:
+    """Name the dependency a retryable failure points at."""
+    if isinstance(error, httpx.HTTPError):
+        return "backend"
+    if isinstance(error, BackendError) and error.status_code >= 500:  # noqa: PLR2004
+        return "backend"
+    return "model"
+
+
+def is_outage(error: Exception) -> bool:
+    """Tell a dependency outage from a problem with the claim itself."""
+    return not (
+        isinstance(error, BackendError) and error.status_code < 500  # noqa: PLR2004
+    )
+
+
+def admit_work(api: BackendApi) -> None:
+    """Refuse new work while any dependency's breaker is open."""
+    for category in BREAKER_CATEGORIES:
+        if not api.admit_breaker(category)["allowed"]:
+            raise BreakerOpenError(category)
+
+
+def note_success(api: BackendApi) -> None:
+    """Close the breakers once a claim ran end to end."""
+    for category in BREAKER_CATEGORIES:
+        api.record_breaker_success(category)
+
+
+def note_failure(api: BackendApi, run_id: str, claim_id: str, error: Exception) -> None:
+    """Count an outage-type failure and pause the run when the breaker opens."""
+    if not is_outage(error):
+        return
+    category = failure_category(error)
+    reason = f"{type(error).__name__}: {error}"
+    try:
+        breaker = api.record_breaker_failure(category, reason)
+        if breaker["state"] == "open":
+            api.record_run_activity(
+                run_id,
+                claim_id,
+                "circuit_open",
+                f"The {category} circuit breaker opened after repeated "
+                f"failures; new work is paused. Last error: {reason}",
+            )
+            api.pause_queue_run(run_id)
+    except (httpx.HTTPError, BackendError):
+        return
 
 
 ClaimWorker = Callable[[BackendApi, str, str, BaseChatModel], str]
@@ -93,6 +150,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             todo = next(
                 todo for todo in run["todos"] if str(todo["claim_id"]) == claim_id
             )
+            admit_work(worker_api)
             if claim.get("status") == "waiting":
                 worker_api.start_claim(claim_id)
             if todo.get("status", "to_do") == "to_do":
@@ -116,9 +174,12 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             else:
                 reply = worker(worker_api, claim_id, thread_id, llm)
             worker_api.complete_run_claim(run_id, claim_id, reply)
+            note_success(worker_api)
             result = "completed"
         except DispatchControlError as control_error:
             result = control_error.status
+        except BreakerOpenError:
+            result = "deferred"
         except Exception as error:
             current = worker_api.get_queue_run(run_id)
             if current["status"] in {"paused", "cancelled"}:
@@ -126,6 +187,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             else:
                 reason = f"{type(error).__name__}: {error}"
                 worker_api.retry_run_claim(run_id, claim_id, reason)
+                note_failure(worker_api, run_id, claim_id, error)
                 result = "failed"
         return {"results": [{"claim_id": claim_id, "status": result}]}
 
@@ -185,7 +247,10 @@ def run_dispatch(
         config={"max_concurrency": concurrency},
     )
     run = api.get_queue_run(run_id)
-    if run["status"] == "running":
+    deferred = any(item["status"] == "deferred" for item in result.get("results", []))
+    if deferred and run["status"] == "running":
+        api.pause_queue_run(run_id)
+    elif run["status"] == "running":
         api.complete_queue_run(
             run_id,
             f"Dispatched {len(result.get('results', []))} claims.",

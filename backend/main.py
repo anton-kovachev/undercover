@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from backend.database import Database
 from backend.routes import (
     agent,
+    breakers,
     claims,
     configuration,
     dispatches,
@@ -77,6 +78,7 @@ def create_app(
         resume_durable_agent if settings.agent_url else None
     )
     app.include_router(harness.router)
+    app.include_router(breakers.router)
     app.include_router(knowledge.router)
     app.include_router(claims.router)
     app.include_router(configuration.router)

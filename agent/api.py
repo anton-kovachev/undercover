@@ -157,6 +157,35 @@ class BackendApi:
             {"reason": reason},
         )
 
+    def admit_breaker(self, category: str) -> JsonObject:
+        """Ask whether new work may start against a dependency."""
+        return self._request("POST", f"/api/breakers/{category}/admit")
+
+    def record_breaker_failure(self, category: str, reason: str) -> JsonObject:
+        """Record a retryable failure of a dependency."""
+        return self._request(
+            "POST", f"/api/breakers/{category}/failure", {"reason": reason}
+        )
+
+    def record_breaker_success(self, category: str) -> JsonObject:
+        """Record a success of a dependency."""
+        return self._request("POST", f"/api/breakers/{category}/success")
+
+    def record_run_activity(
+        self, run_id: str, claim_id: str, kind: str, message: str
+    ) -> None:
+        """Record coordinator activity on a queue run."""
+        self._request(
+            "POST",
+            f"/api/runs/{run_id}/activity",
+            {
+                "claim_id": claim_id,
+                "source": "coordinator",
+                "kind": kind,
+                "message": message,
+            },
+        )
+
     def complete_queue_run(self, run_id: str, summary: str) -> None:
         """Finish a queue run with a handler-facing summary."""
         self._request("POST", f"/api/runs/{run_id}/complete", {"summary": summary})

@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from backend.auth import AuthenticatedHandler, get_current_handler
+from backend.breaker import BreakerRepository
 from backend.claims import ClaimRepository, EventRepository
 from backend.configuration import ConfigurationRepository
 from backend.database import Database
@@ -113,6 +114,14 @@ def get_harness(db: DatabaseDep, claims: ClaimsDep) -> HarnessRepository:
 
 
 HarnessDep = Annotated[HarnessRepository, Depends(get_harness)]
+
+
+def get_breakers(db: DatabaseDep) -> BreakerRepository:
+    """Return the circuit breaker repository."""
+    return BreakerRepository(db)
+
+
+BreakerDep = Annotated[BreakerRepository, Depends(get_breakers)]
 
 
 def get_usage(db: DatabaseDep) -> UsageRepository:

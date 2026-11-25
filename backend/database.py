@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS harness_activity (
     message TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS circuit_breakers (
+    category TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    opened_at TEXT,
+    probe_started_at TEXT,
+    reason TEXT,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS claim_harness (
     claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
     attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -340,6 +349,15 @@ CREATE TABLE IF NOT EXISTS harness_activity (
     kind TEXT NOT NULL,
     message TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS circuit_breakers (
+    category TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    opened_at TEXT,
+    probe_started_at TEXT,
+    reason TEXT,
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS claim_harness (
     claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),

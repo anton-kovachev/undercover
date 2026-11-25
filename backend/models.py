@@ -776,6 +776,31 @@ class ClaimEscalationRequest(BaseModel):
     reason: str = Field(min_length=1)
 
 
+class BreakerState(BaseModel):
+    """A persisted circuit breaker for one failing dependency."""
+
+    category: Literal["backend", "model"]
+    state: Literal["closed", "open", "half_open"]
+    consecutive_failures: int
+    opened_at: str | None
+    reason: str | None
+    retry_after: str | None
+
+
+class BreakerFailureRequest(BaseModel):
+    """A retryable dependency failure."""
+
+    reason: str = Field(min_length=1)
+
+
+class BreakerAdmission(BaseModel):
+    """Whether new work may start against a dependency."""
+
+    allowed: bool
+    probe: bool
+    breaker: BreakerState
+
+
 class RunCompletionRequest(BaseModel):
     """The handler-facing summary of a completed queue run."""
 

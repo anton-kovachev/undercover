@@ -34,6 +34,14 @@ class FakeApi:
     def complete_run_claim(self, run_id: str, claim_id: str, summary: str) -> None:
         del run_id, claim_id, summary
 
+    def admit_breaker(self, category: str) -> dict[str, Any]:
+        del category
+        return {"allowed": True}
+
+    def record_breaker_success(self, category: str) -> dict[str, Any]:
+        del category
+        return {"state": "closed"}
+
     def retry_run_claim(self, run_id: str, claim_id: str, reason: str) -> None:
         raise AssertionError(f"unexpected retry for {run_id}/{claim_id}: {reason}")
 
@@ -71,3 +79,99 @@ def test_dispatcher_respects_max_concurrency() -> None:
 
     assert maximum <= 2
     assert len(result["results"]) == 5
+
+
+class BreakerApi(FakeApi):
+    """Fake backend with an in-memory circuit breaker."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.state = "closed"
+        self.failures = 0
+        self.paused = False
+        self.retries: list[str] = []
+        self.activity: list[str] = []
+
+    def get_queue_run(self, run_id: str) -> dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "status": "paused" if self.paused else "running",
+            "todos": self.claims,
+        }
+
+    def admit_breaker(self, category: str) -> dict[str, Any]:
+        del category
+        return {"allowed": self.state == "closed"}
+
+    def record_breaker_failure(self, category: str, reason: str) -> dict[str, Any]:
+        del category, reason
+        self.failures += 1
+        if self.failures >= 2:
+            self.state = "open"
+        return {"state": self.state}
+
+    def record_breaker_success(self, category: str) -> dict[str, Any]:
+        del category
+        self.failures = 0
+        return {"state": self.state}
+
+    def record_run_activity(
+        self, run_id: str, claim_id: str, kind: str, message: str
+    ) -> None:
+        del run_id, claim_id, message
+        self.activity.append(kind)
+
+    def pause_queue_run(self, run_id: str) -> dict[str, Any]:
+        del run_id
+        self.paused = True
+        return {}
+
+    def retry_run_claim(self, run_id: str, claim_id: str, reason: str) -> None:
+        del run_id
+        self.retries.append(claim_id)
+
+
+def test_repeated_model_failures_open_the_breaker_and_pause_the_run() -> None:
+    fake = BreakerApi()
+
+    def failing(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
+        del thread_id, model
+        raise TimeoutError(f"{claim_id} timed out")
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=failing,
+    )
+    graph.invoke(
+        {"run_id": "RUN-1", "concurrency": 1, "claims": [], "results": []},
+        config={"max_concurrency": 1},
+    )
+
+    assert fake.state == "open"
+    assert fake.paused
+    assert fake.activity == ["circuit_open"]
+    assert len(fake.retries) == 2
+
+
+def test_an_open_breaker_defers_claims_without_starting_them() -> None:
+    fake = BreakerApi()
+    fake.state = "open"
+    started: list[str] = []
+
+    def worker(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
+        started.append(claim_id)
+        return "done"
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=worker,
+    )
+    result = graph.invoke(
+        {"run_id": "RUN-1", "concurrency": 2, "claims": [], "results": []},
+        config={"max_concurrency": 2},
+    )
+
+    assert started == []
+    assert {item["status"] for item in result["results"]} == {"deferred"}
