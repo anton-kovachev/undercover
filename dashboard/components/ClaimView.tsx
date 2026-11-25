@@ -1,12 +1,18 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { api } from "../lib/api";
 import { decisionLabel, formatClaimType, formatMoney } from "../lib/format";
 import type { Claim, Handler } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
-import { RunAgentButton, SignOffPanel } from "./ClaimActions";
+import {
+  ResetClaimButton,
+  RetryAgentButton,
+  RunAgentButton,
+  SignOffPanel,
+} from "./ClaimActions";
 import { EventList } from "./EventList";
+import { LoadingOverlay } from "./LoadingOverlay";
 import { HistoryPanel, PolicyPanel } from "./PolicyPanels";
 import { StatusBadge } from "./StatusBadge";
 
@@ -37,10 +43,21 @@ function DecisionPanel({
       <dd>{claim.policy_section}</dd>
       <dt>Sign-off</dt>
       <dd>
-        {claim.signed_off_by === null
-          ? "Not signed off"
-          : (signedOffBy?.name ?? claim.signed_off_by)}
+        {claim.signed_off_by === null ? (
+          "Not signed off"
+        ) : (
+          <>
+            <span>{signedOffBy?.name ?? claim.signed_off_by}</span> (
+            {claim.sign_off_status ?? "approved"})
+          </>
+        )}
       </dd>
+      {claim.sign_off_note && (
+        <>
+          <dt>Handler note</dt>
+          <dd>{claim.sign_off_note}</dd>
+        </>
+      )}
       <dt>Payment</dt>
       <dd>
         {claim.paid_amount === null
@@ -55,17 +72,78 @@ function HandlerActions({
   claim,
   handlers,
   reload,
-}: Readonly<{ claim: Claim; handlers: Handler[]; reload: () => void }>) {
+  onBusyChange,
+}: Readonly<{
+  claim: Claim;
+  handlers: Handler[];
+  reload: () => void;
+  onBusyChange: (busy: boolean) => void;
+}>) {
   if (claim.status === "waiting") {
-    return <RunAgentButton claimId={claim.claim_id} onStarted={reload} />;
+    return (
+      <RunAgentButton
+        claimId={claim.claim_id}
+        onBusyChange={onBusyChange}
+        onStarted={reload}
+      />
+    );
   }
-  if (claim.status === "waiting_for_sign_off") {
-    return <SignOffPanel claim={claim} handlers={handlers} onDone={reload} />;
+  if (claim.status === "error") {
+    return (
+      <>
+        <RetryAgentButton
+          claimId={claim.claim_id}
+          onBusyChange={onBusyChange}
+          onStarted={reload}
+        />
+        <ResetClaimButton
+          claimId={claim.claim_id}
+          onBusyChange={onBusyChange}
+          onReset={reload}
+        />
+      </>
+    );
+  }
+  if (claim.status === "decided") {
+    return (
+      <ResetClaimButton
+        claimId={claim.claim_id}
+        onBusyChange={onBusyChange}
+        onReset={reload}
+      />
+    );
+  }
+  if (claim.status === "in_progress") {
+    return (
+      <ResetClaimButton
+        claimId={claim.claim_id}
+        onBusyChange={onBusyChange}
+        onReset={reload}
+      />
+    );
+  }
+  if (!claim.evaluation_copy) {
+    return (
+      <>
+        <SignOffPanel
+          claim={claim}
+          handlers={handlers}
+          onBusyChange={onBusyChange}
+          onDone={reload}
+        />
+        <ResetClaimButton
+          claimId={claim.claim_id}
+          onBusyChange={onBusyChange}
+          onReset={reload}
+        />
+      </>
+    );
   }
   return null;
 }
 
 export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
+  const [actionPending, setActionPending] = useState(false);
   const load = useCallback(() => api.getClaim(claimId), [claimId]);
   const { data: claim, error, reload } = useFetch(load, isRunning);
   const { data: handlers } = useFetch(api.listHandlers);
@@ -78,10 +156,12 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
   }
 
   return (
-    <div>
+    <div className="page-with-loading">
+      {actionPending && <LoadingOverlay message="Saving claim changes..." />}
       <div className="panel">
         <h1>
-          {claim.claim_id} <StatusBadge status={claim.status} />
+          {claim.claim_id}{" "}
+          <StatusBadge status={claim.status} errorReason={claim.error_reason} />
         </h1>
         <p className="tagline">{claim.summary}</p>
         <p>
@@ -93,6 +173,7 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
           claim={claim}
           handlers={handlers ?? []}
           reload={reload}
+          onBusyChange={setActionPending}
         />
       </div>
 
@@ -100,6 +181,13 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         <h2>Decision</h2>
         <DecisionPanel claim={claim} handlers={handlers ?? []} />
       </div>
+
+      {claim.status === "error" && claim.error_reason && (
+        <div className="panel failure-details">
+          <h2>Failure details</h2>
+          <p>{claim.error_reason}</p>
+        </div>
+      )}
 
       <div className="panel">
         <h2>Agent activity</h2>

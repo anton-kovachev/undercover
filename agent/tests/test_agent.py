@@ -9,7 +9,8 @@ from langchain_core.messages import AIMessage
 
 from agent import main
 from agent.api import BackendApi, BackendError
-from agent.tools import evaluate
+from agent.middleware import StepLoggingMiddleware
+from agent.tools import evaluate, payout_benefit, payout_lines
 
 
 class StubModel(GenericFakeChatModel):
@@ -75,6 +76,89 @@ def test_declines_a_claim(client: TestClient) -> None:
     assert claim(client, "CLM-1004")["decision"] == "decline"
 
 
+def test_claim_history_tool_resolves_the_customer_from_claim_id(
+    client: TestClient,
+) -> None:
+    llm = stub(
+        call("get_claim_history", claim_id="CLM-1004"),
+        AIMessage(content="History read."),
+    )
+    assert main.run("CLM-1004", "history-tool", llm, http(client), 0) == "History read."
+    result = claim(client, "CLM-1004")
+    assert result["decision"] == "refer"
+    assert result["status"] == "decided"
+
+
+def test_policy_tool_resolves_the_policy_from_claim_id(
+    client: TestClient,
+) -> None:
+    llm = stub(
+        call("get_policy", claim_id="CLM-1001"),
+        AIMessage(content="Policy read."),
+    )
+    assert main.run("CLM-1001", "policy-tool", llm, http(client), 0) == "Policy read."
+    result = claim(client, "CLM-1001")
+    assert result["decision"] == "refer"
+    assert result["status"] == "decided"
+
+
+def test_payout_tool_normalizes_claim_item_categories(
+    client: TestClient,
+) -> None:
+    llm = stub(
+        call(
+            "calculate_payout",
+            claim_id="CLM-1001",
+            benefit="flight delay",
+            lines=[
+                {"category": "accommodation", "amount": 245},
+                {"category": "meals", "amount": 95},
+                {"category": "transport", "amount": 80},
+            ],
+        ),
+        AIMessage(content="Payout calculated."),
+    )
+    assert (
+        main.run("CLM-1001", "payout-tool", llm, http(client), 0)
+        == "Payout calculated."
+    )
+    result = claim(client, "CLM-1001")
+    assert result["decision"] == "refer"
+    assert result["status"] == "decided"
+
+
+def test_payout_benefit_normalizes_aliases_and_claim_types() -> None:
+    assert payout_benefit("flight delay", "trip_delay") == "trip_delay"
+    assert payout_benefit("unknown benefit", "emergency_medical") == "emergency_medical"
+    with pytest.raises(ValueError, match="Unsupported payout benefit"):
+        payout_benefit("unknown benefit", "unknown claim type")
+
+
+def test_payout_lines_preserves_valid_kinds_and_infers_missing_shape() -> None:
+    lines = payout_lines(
+        [
+            {"description": "Cash", "amount": 20, "kind": "cash"},
+            {"description": "Airport hotel", "amount": 245},
+            {"description": "Unknown item", "amount": 10},
+            {"amount": 30},
+        ],
+        [
+            {
+                "description": "Airport hotel, one night",
+                "category": "accommodation",
+                "amount": 245,
+            }
+        ],
+    )
+    assert [line["kind"] for line in lines] == ["cash", "hotel", "expense", "expense"]
+    assert [line["description"] for line in lines] == [
+        "Cash",
+        "Airport hotel",
+        "Unknown item",
+        "Claim line 4",
+    ]
+
+
 def test_guardrail_blocks_a_payout_over_the_limit(client: TestClient) -> None:
     llm = stub(
         decide("CLM-1003", "approve", 3800),
@@ -111,14 +195,46 @@ def test_a_backend_refusal_goes_back_to_the_model(client: TestClient) -> None:
     assert any("Refused by the backend" in m for m in messages)
 
 
-def test_a_failure_is_logged_and_raised(client: TestClient) -> None:
+def test_a_failure_is_logged_and_raised(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     class Broken(StubModel):
         def _generate(self, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
             raise RuntimeError("model down")
 
+    monkeypatch.setattr(main, "agent_runtime", lambda: main.DEFAULT_AGENT_RUNTIME)
     with pytest.raises(RuntimeError):
         main.run("CLM-1007", "t6", Broken(messages=iter([])), http(client), 0)
+    result = claim(client, "CLM-1007")
+    assert result["status"] == "error"
+    expected_error = "".join(
+        [
+            "The agent failed while processing claim CLM-1007: ",
+            "RuntimeError: model down",
+        ]
+    )
+    assert result["error_reason"] == expected_error
     assert "error" in kinds(client, "CLM-1007")
+
+
+def test_provider_reasoning_is_logged_when_available(client: TestClient) -> None:
+    api = BackendApi(http(client))
+    middleware = StepLoggingMiddleware(api, "CLM-1008")
+    middleware.after_model(
+        {
+            "messages": [
+                AIMessage(
+                    content="I need the policy wording.",
+                    additional_kwargs={"reasoning": "Read the coverage terms first."},
+                )
+            ]
+        },
+        None,
+    )
+
+    events = claim(client, "CLM-1008")["events"]
+    assert [event["kind"] for event in events] == ["agent_message", "agent_reasoning"]
+    assert events[1]["message"] == "Read the coverage terms first."
 
 
 def test_tools_are_retried_on_network_errors(client: TestClient) -> None:

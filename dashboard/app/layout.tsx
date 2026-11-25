@@ -4,6 +4,11 @@ import "@fontsource-variable/jetbrains-mono";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { MainNav } from "../components/MainNav";
+import { AuthGate } from "../components/AuthGate";
+import { UserMenu } from "../components/UserMenu";
+import { AuthProvider } from "../lib/auth";
+import { THEME_INIT_SCRIPT } from "../lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,18 +20,23 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>
-        <header className="topbar">
-          <Link className="brand" href="/">
-            UnderCover
-          </Link>
-          <nav>
-            <Link href="/">Claims</Link>
-            <Link href="/instructions">Agent instructions</Link>
-          </nav>
-        </header>
-        <main>{children}</main>
+        <AuthProvider>
+          <AuthGate>
+            <header className="topbar">
+              <Link className="brand" href="/">
+                UnderCover
+              </Link>
+              <MainNav />
+              <UserMenu />
+            </header>
+            <main>{children}</main>
+          </AuthGate>
+        </AuthProvider>
       </body>
     </html>
   );

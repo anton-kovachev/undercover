@@ -18,7 +18,11 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         DATABASE_PATH: ":memory:",
+        DATABASE_URL: "",
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
+        UNDERCOVER_AGENT: "",
+        LANGFUSE_PUBLIC_KEY: "",
+        LANGFUSE_SECRET_KEY: "",
       },
     },
     {

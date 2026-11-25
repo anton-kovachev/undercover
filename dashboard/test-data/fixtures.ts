@@ -1,4 +1,10 @@
-import type { Claim, ClaimSummary, Handler } from "../lib/types";
+import type {
+  Claim,
+  ClaimSummary,
+  Handler,
+  ImprovementRound,
+  PlatformSettings,
+} from "../lib/types";
 
 export const waitingClaim: ClaimSummary = {
   claim_id: "CLM-1001",
@@ -9,6 +15,7 @@ export const waitingClaim: ClaimSummary = {
   status: "waiting",
   decision: null,
   payout: null,
+  error_reason: null,
 };
 
 export const signOffClaim: ClaimSummary = {
@@ -22,12 +29,25 @@ export const signOffClaim: ClaimSummary = {
 export const decidedClaim: ClaimSummary = {
   ...waitingClaim,
   claim_id: "CLM-1004",
+  claim_type: "baggage_delay",
   status: "decided",
   decision: "decline",
   payout: 0,
 };
 
-export const queue: ClaimSummary[] = [waitingClaim, signOffClaim, decidedClaim];
+export const errorClaim: ClaimSummary = {
+  ...waitingClaim,
+  claim_id: "CLM-1007",
+  status: "error",
+  error_reason: "The inference provider timed out.",
+};
+
+export const queue: ClaimSummary[] = [
+  waitingClaim,
+  signOffClaim,
+  decidedClaim,
+  errorClaim,
+];
 
 export function fullClaim(summary: ClaimSummary): Claim {
   return {
@@ -48,6 +68,7 @@ export function fullClaim(summary: ClaimSummary): Claim {
     signed_off_at: null,
     paid_amount: null,
     paid_at: null,
+    error_reason: summary.error_reason,
     events: [
       {
         event_id: 1,
@@ -65,12 +86,52 @@ export const handlers: Handler[] = [
     handler_id: "HND-1",
     name: "Dana Whitfield",
     role: "Senior handler",
+    email: "dana.whitfield@undercover.example",
     can_approve_over_limit: true,
   },
   {
     handler_id: "HND-2",
     name: "Sam Reed",
     role: "Handler",
+    email: "sam.reed@undercover.example",
     can_approve_over_limit: false,
   },
 ];
+
+export const platformSettings: PlatformSettings = {
+  approval_limit: 1000,
+  minimum_accuracy: 0.8,
+  minimum_grade: 2,
+  accuracy_noise: 0.02,
+  grade_noise: 0.1,
+  cost_noise: 0.001,
+  time_noise: 1,
+  accuracy_tolerance: 0.02,
+  grade_tolerance: 0.1,
+  cost_tolerance: 0.001,
+  time_tolerance: 1,
+  round_budget: 5,
+  evaluation_concurrency: 5,
+};
+
+export function improvementRound(
+  overrides: Partial<ImprovementRound> = {},
+): ImprovementRound {
+  return {
+    round_id: "RND-1",
+    status: "finished",
+    recipe_version: 1,
+    settings_snapshot: platformSettings,
+    current_version: 1,
+    tried_version: 2,
+    reason: "Improve",
+    before_scores: {},
+    after_scores: {},
+    verdict: null,
+    verdict_reason: null,
+    cost: 0.25,
+    created_at: "2026-03-01T10:00:00Z",
+    updated_at: "2026-03-01T11:00:00Z",
+    ...overrides,
+  };
+}

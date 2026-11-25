@@ -2,11 +2,22 @@ import type {
   Claim,
   ClaimHistoryEntry,
   ClaimSummary,
+  ConfigurationVersion,
+  DispatchResponse,
+  Evaluation,
+  EvaluationSetLabel,
   Handler,
+  HarnessActivity,
+  HarnessRun,
   PolicyDetail,
   RunStarted,
+  RecipeVersion,
+  SettingsResponse,
   TextDocument,
+  ImprovementProposal,
+  ImprovementRound,
 } from "./types";
+import { supabase } from "./supabase";
 
 export class ApiError extends Error {
   constructor(
@@ -29,7 +40,17 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const headers = new Headers(init?.headers);
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.access_token) {
+      headers.set("Authorization", `Bearer ${data.session.access_token}`);
+    }
+  }
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers,
+  });
   if (!response.ok) {
     throw new ApiError(response.status, await errorMessage(response));
   }
@@ -47,14 +68,79 @@ function post<T>(path: string, body?: object): Promise<T> {
 export const api = {
   listClaims: () => request<ClaimSummary[]>("/claims"),
   getClaim: (id: string) => request<Claim>(`/claims/${id}`),
+  resetClaim: (id: string) => post<Claim>(`/claims/${id}/reset`),
+  resetClaims: (claimIds: string[] = []) =>
+    post<{ reset_claim_ids: string[] }>("/claims/reset", {
+      claim_ids: claimIds,
+    }),
   getPolicy: (id: string) => request<PolicyDetail>(`/policies/${id}`),
   getClaimHistory: (customerId: string) =>
     request<ClaimHistoryEntry[]>(`/customers/${customerId}/claim-history`),
   listHandlers: () => request<Handler[]>("/handlers"),
   getInstructions: () => request<TextDocument>("/instructions"),
+  listConfigurations: () => request<ConfigurationVersion[]>("/configuration"),
+  listRecipes: () => request<RecipeVersion[]>("/recipes"),
+  getSettings: () => request<SettingsResponse>("/settings"),
+  updateSettings: (settings: SettingsResponse["settings"]) =>
+    request<SettingsResponse>("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    }),
+  getCurrentRun: () => request<HarnessRun>("/runs/current"),
+  pauseRun: (id: string) => post<HarnessRun>(`/runs/${id}/pause`),
+  resumeRun: (id: string, concurrency: number) =>
+    post<HarnessRun>(`/runs/${id}/resume`, { concurrency }),
+  cancelRun: (id: string) => post<HarnessRun>(`/runs/${id}/cancel`),
+  startDispatch: (concurrency: number) =>
+    post<DispatchResponse>("/dispatches", { concurrency }),
+  listEvaluations: () => request<Evaluation[]>("/evaluations"),
+  getEvaluation: (id: string) => request<Evaluation>(`/evaluations/${id}`),
+  retryFailed: (concurrency: number) =>
+    post<{ status: string; retried_count: number; run_id: string | null }>(
+      "/claims/retry-failed",
+      { concurrency },
+    ),
+  startEvaluation: (
+    setLabel: EvaluationSetLabel,
+    tiny: boolean,
+    concurrency: number,
+  ) =>
+    post<{ status: string; evaluation_id: string }>("/evaluations/run", {
+      set_label: setLabel,
+      tiny,
+      concurrency,
+    }),
+  getRunActivity: (runId: string) =>
+    request<HarnessActivity[]>(`/runs/${runId}/activity`),
   runAgent: (id: string) => post<RunStarted>(`/claims/${id}/run`),
+  retryAgent: (id: string) => post<RunStarted>(`/claims/${id}/retry`),
   signOff: (id: string, handlerId: string) =>
     post<Claim>(`/claims/${id}/sign-off`, { handler_id: handlerId }),
+  rejectSignOff: (id: string, handlerId: string, note: string) =>
+    post<Claim>(`/claims/${id}/reject-sign-off`, {
+      handler_id: handlerId,
+      note,
+    }),
   pay: (id: string, amount: number) =>
     post<object>(`/claims/${id}/payment`, { amount }),
+  listImprovementRounds: () =>
+    request<ImprovementRound[]>("/improvement/rounds"),
+  getCurrentImprovementRound: () =>
+    request<ImprovementRound | null>("/improvement/rounds/current"),
+  getImprovementProposals: (roundId: string) =>
+    request<ImprovementProposal[]>(`/improvement/rounds/${roundId}/proposals`),
+  startImprovementRound: (reason: string) =>
+    post<ImprovementRound>("/improvement/rounds", { reason }),
+  stopImprovementRound: (roundId: string) =>
+    post<ImprovementRound>(`/improvement/rounds/${roundId}/stop`),
+  decideImprovementProposal: (
+    proposalId: string,
+    approved: boolean,
+    reason: string,
+  ) =>
+    post<ImprovementProposal>(`/improvement/proposals/${proposalId}/decision`, {
+      approved,
+      reason,
+    }),
 };

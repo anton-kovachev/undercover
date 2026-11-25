@@ -11,11 +11,20 @@ UnderCover sells travel insurance on three plans: Economy, Premium and First. Ou
 We want an AI agent, the UnderCover Agent, to work the queue the way a handler does. For each claim it should:
 
 - read the claim, the customer's policy and claim history, and the policy wording
+- focus on the claim items (if present) and their amounts
+- match each claim with it's policy and policy wording
 - approve, decline or refer the claim
 - work out the payout when it approves
 - explain the decision in two or three sentences, along with the relevant section of the policy
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
+
+The agent saves its progress as it works. If it needs a handler's sign-off for
+an over-limit payout, it pauses with its work retained; after the sign-off it
+continues to payment, even if the agent service was restarted in between. A
+handler may reject the proposed payout with a note, in which case the agent
+reviews the claim and requests sign-off again when needed. A stopped claim
+resumes its existing attempt, while an errored claim starts a fresh attempt.
 
 ## What the team needs to see
 

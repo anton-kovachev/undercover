@@ -42,10 +42,18 @@ class ReferenceStore:
         )
         return json.loads(row["data"]) if row else None
 
+    def setting(self, key: str) -> object | None:
+        """Return one platform setting, if it has been seeded."""
+        row = self._db.fetch_one(
+            "SELECT setting_value FROM platform_settings WHERE setting_key = ?",
+            (key,),
+        )
+        return json.loads(row["setting_value"]) if row else None
+
     def all_raw(self, kind: str) -> list[Record]:
         """Return every record of a kind, in insertion order."""
         rows = self._db.fetch_all(
-            "SELECT data FROM reference WHERE kind = ? ORDER BY rowid", (kind,)
+            "SELECT data FROM reference WHERE kind = ? ORDER BY key", (kind,)
         )
         return [json.loads(row["data"]) for row in rows]
 
@@ -104,6 +112,13 @@ class HandlerRepository:
         record = self._store.get_raw(HANDLERS, handler_id)
         return _parse(Handler, record) if record else None
 
+    def get_by_email(self, email: str) -> Handler | None:
+        """Return the handler with the supplied sign-in email."""
+        for record in self._store.all_raw(HANDLERS):
+            if str(record.get("email", "")).casefold() == email.casefold():
+                return _parse(Handler, record)
+        return None
+
 
 class CompanyRepository:
     """Reads the company settings."""
@@ -112,5 +127,9 @@ class CompanyRepository:
         self._store = store
 
     def get(self) -> Company:
-        """Return the company settings."""
-        return _parse(Company, self._store.get_raw(COMPANY, COMPANY) or {})
+        """Return the company settings with the approval limit from the settings."""
+        company = _parse(Company, self._store.get_raw(COMPANY, COMPANY) or {})
+        limit = self._store.setting("approval_limit")
+        if isinstance(limit, int | float):
+            return company.model_copy(update={"payout_approval_limit": float(limit)})
+        return company

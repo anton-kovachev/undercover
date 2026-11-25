@@ -1,8 +1,8 @@
 """Operations that move a claim forward."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks, Request
 
-from backend.dependencies import WorkflowDep
+from backend.dependencies import CurrentHandlerDep, WorkflowDep
 from backend.models import (
     Claim,
     DecisionRequest,
@@ -10,6 +10,7 @@ from backend.models import (
     EventRequest,
     Payment,
     PaymentRequest,
+    SignOffRejectionRequest,
     SignOffRequest,
 )
 
@@ -37,14 +38,65 @@ def record_event(claim_id: str, request: EventRequest, workflow: WorkflowDep) ->
 
 
 @router.post("/sign-off", operation_id="sign_off_claim")
-def sign_off_claim(
-    claim_id: str, request: SignOffRequest, workflow: WorkflowDep
+def sign_off_claim(  # noqa: PLR0913, PLR0917
+    claim_id: str,
+    request: SignOffRequest,
+    http_request: Request,
+    background: BackgroundTasks,
+    workflow: WorkflowDep,
+    current: CurrentHandlerDep,
 ) -> Claim:
     """Let a handler sign off a payout over the approval limit."""
-    return workflow.sign_off(claim_id, request)
+    if current is not None:
+        request = request.model_copy(update={"handler_id": current.handler.handler_id})
+    claim = workflow.sign_off(claim_id, request)
+    _dispatch_resume(
+        http_request, background, claim, "approved", request.handler_id, ""
+    )
+    return claim
+
+
+@router.post("/reject-sign-off", operation_id="reject_sign_off")
+def reject_sign_off(  # noqa: PLR0913, PLR0917
+    claim_id: str,
+    request: SignOffRejectionRequest,
+    http_request: Request,
+    background: BackgroundTasks,
+    workflow: WorkflowDep,
+    current: CurrentHandlerDep,
+) -> Claim:
+    """Reject a proposed payout and send the handler note back to the agent."""
+    if current is not None:
+        request = request.model_copy(update={"handler_id": current.handler.handler_id})
+    claim = workflow.reject_sign_off(claim_id, request)
+    _dispatch_resume(
+        http_request,
+        background,
+        claim,
+        "rejected",
+        request.handler_id,
+        request.note,
+    )
+    return claim
 
 
 @router.post("/payment", operation_id="pay_claim")
 def pay_claim(claim_id: str, request: PaymentRequest, workflow: WorkflowDep) -> Payment:
     """Pay a claim the amount given, blocked until any needed sign-off."""
     return workflow.pay(claim_id, request)
+
+
+def _dispatch_resume(  # noqa: PLR0913, PLR0917
+    request: Request,
+    background: BackgroundTasks,
+    claim: Claim,
+    status: str,
+    handler_id: str,
+    note: str,
+) -> None:
+    """Dispatch a saved sign-off without delaying the API response."""
+    runner = getattr(request.app.state, "resume_runner", None)
+    if runner is not None and claim.thread_id:
+        background.add_task(
+            runner, claim.claim_id, claim.thread_id, status, handler_id, note
+        )

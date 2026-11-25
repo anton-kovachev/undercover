@@ -32,7 +32,7 @@ I'd love to see what you build! Please share it with a pull request to `communit
 
 ## The UnderCover pilot: project documentation
 
-This section documents the product as built so far (the Week 1 Day 3 pilot): a backend, a dashboard for claims handlers and the UnderCover Agent, which decides claims. The requirements are in `docs/SPEC.md`, the build plan is `docs/PLAN.md` and what exists right now is in `docs/STATUS.md`.
+This section documents the product as built so far: a backend, a dashboard for claims handlers and the UnderCover Agent, which decides claims. The requirements are in `docs/SPEC.md`, the pilot plan is `docs/PLAN.md`, the durable-state plan is `docs/PLAN_DURABLE.md`, and what exists right now is in `docs/STATUS.md`.
 
 ### What it does
 
@@ -41,63 +41,67 @@ UnderCover's handlers used to work a queue of claims by hand. Now:
 1. Claims sit in a queue with the status **Waiting**.
 2. A handler clicks **Run agent** on a claim (or you run the worker over the whole queue). The agent reads the claim, the policy, the customer's claim history and the policy wording, then records a decision: **approve** (with a payout), **decline** or **refer** (to a person), with a reason and the policy section it relied on.
 3. Every step the agent takes is logged and shown live on the claim page.
-4. **The payout rule:** a payout over **$1,000** is never paid automatically. The claim moves to **Waiting for sign-off**, and a handler who is allowed to approve over the limit signs it off in the dashboard (**Sign off and pay**). Payouts of $1,000 or less are paid by the agent straight away. The rule is enforced twice: the agent's guardrail blocks the payment before it is sent, and the backend refuses it with a 409 even if the agent tries.
+4. **The payout rule:** a payout over **$1,000** is never paid automatically. The claim moves to **Waiting for sign-off**, and a handler who is allowed to approve over the limit signs it off in the dashboard. The durable graph pauses and resumes to pay after the saved sign-off; a rejection note sends it back for review. Payouts of $1,000 or less are paid by the agent straight away. The backend remains the final enforcement boundary.
 
 Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `decided`.
 
 ### Folder layout
 
-| Folder | What is in it |
-|---|---|
-| `backend/` | FastAPI app, SQLite database, business rules (`workflow.py`), routes, the agent's instructions (`instructions.md`) and the backend tests |
-| `agent/` | The UnderCover Agent: tools, middleware, entry point, queue worker, demo model and tests |
-| `dashboard/` | Next.js (App Router, TypeScript) dashboard, with Vitest and Cypress component tests |
-| `e2e/` | Playwright end-to-end tests |
-| `data/` | UnderCover's business data (claims, policies, customers, handlers, policy wording), loaded into the database when the backend starts |
-| `docs/` | The spec, tech stack, code standards, process, brand, status and plan |
-| `scripts/` | Small helper scripts used by `npm` commands |
+| Folder       | What is in it                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `backend/`   | FastAPI app, PostgreSQL/Supabase database, payout and workflow rules, routes, the agent's instructions and backend tests             |
+| `agent/`     | The UnderCover Agent: legacy queue coordinator, durable LangGraph, service, tools, tracing, demo model and tests                     |
+| `dashboard/` | Next.js (App Router, TypeScript) dashboard, with Vitest and Cypress component tests                                                  |
+| `e2e/`       | Playwright end-to-end tests                                                                                                          |
+| `data/`      | UnderCover's business data (claims, policies, customers, handlers, policy wording), loaded into the database when the backend starts |
+| `docs/`      | The spec, tech stack, code standards, process, brand, status and plan                                                                |
+| `scripts/`   | Small helper scripts used by `npm` commands                                                                                          |
 
 ### Architecture
 
 ```text
-Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + SQLite, :8000) <--HTTP-- Agent (LangChain or Ollama)
-                                              ^                                         |
-                                              +---------- events, decisions, payments --+
+Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + PostgreSQL, :8000) <--HTTP-- Agent service (:8002)
+                                              ^                                                  |
+                                              +---------- events, decisions, payments -----------+
 ```
 
 - The dashboard calls `/api/...` and Next.js forwards those calls to the backend (`BACKEND_URL`).
 - The backend owns all data and rules. The agent only ever talks to the backend's HTTP API, never to the database.
 - Clicking **Run agent** calls `POST /api/claims/{id}/run`, and the backend runs the agent in a background task.
-- The database is SQLite, created and seeded from `data/` on startup. Delete the `.db` file to reset to the seed data.
+- The database is PostgreSQL/Supabase from `DATABASE_URL`, and is seeded idempotently from `data/`. The `undercover` schema contains both application records and LangGraph checkpoints. SQLite is limited to offline tests and demo mode.
 
 ### The backend API
 
 Every route is under `/api`. Interactive docs are at <http://localhost:8000/docs> while the backend runs.
 
-| Method and path | What it does |
-|---|---|
-| `GET /health` | Is the backend up |
-| `GET /claims` | The queue, with status, decision and payout |
-| `GET /claims/{id}` | One claim in full, with its events |
-| `GET /policies/{id}` | A policy with its plan and add-ons |
-| `GET /customers/{id}/claim-history` | A customer's earlier claims |
-| `GET /policy-wording` | The policy wording (text) |
-| `GET /instructions` | The agent's instructions (text, read only) |
-| `GET /handlers` | The claims handlers |
-| `GET /approval-limit` | The payout above which a sign-off is needed ($1,000) |
-| `POST /claims/{id}/run` | Start the agent on a waiting claim (409 if it is not waiting) |
-| `POST /claims/{id}/start` | Mark a claim in progress |
-| `POST /claims/{id}/decision` | Record approve, decline or refer, with payout, reason and policy section |
-| `POST /claims/{id}/events` | Log one agent step |
-| `POST /claims/{id}/sign-off` | A handler signs off a payout over the limit |
-| `POST /claims/{id}/payment` | Pay a claim; 409 until any needed sign-off, 422 if the amount is not the payout |
+| Method and path                     | What it does                                                                    |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| `GET /health`                       | Is the backend up                                                               |
+| `GET /claims`                       | The queue, with status, decision and payout                                     |
+| `GET /claims/{id}`                  | One claim in full, with its events                                              |
+| `GET /policies/{id}`                | A policy with its plan and add-ons                                              |
+| `GET /customers/{id}/claim-history` | A customer's earlier claims                                                     |
+| `GET /policy-wording`               | The policy wording (text)                                                       |
+| `GET /instructions`                 | The agent's instructions (text, read only)                                      |
+| `GET /handlers`                     | The claims handlers                                                             |
+| `GET /approval-limit`               | The payout above which a sign-off is needed ($1,000)                            |
+| `POST /claims/{id}/run`             | Start the agent on a waiting claim (409 if it is not waiting)                   |
+| `POST /claims/{id}/start`           | Mark a claim in progress                                                        |
+| `POST /claims/{id}/decision`        | Record approve, decline or refer, with payout, reason and policy section        |
+| `POST /claims/{id}/events`          | Log one agent step                                                              |
+| `POST /claims/{id}/sign-off`        | A handler signs off a payout over the limit                                     |
+| `POST /claims/{id}/payment`         | Pay a claim; 409 until any needed sign-off, 422 if the amount is not the payout |
+| `POST /payout`                      | Calculate the payout and whether it needs sign-off                              |
+| `POST /claims/{id}/reject-sign-off` | Save a handler rejection note and resume review                                 |
 
 Money is validated strictly: finite, between 0 and 1,000,000, at most two decimals. An approved payout can never exceed the amount claimed.
 
 ### The agent
 
-- **Tools** (`agent/tools.py`): `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `calculate` (safe arithmetic only), `submit_decision` and `pay_claim`.
-- **Middleware** (`agent/middleware.py`): step logging (each message and tool call becomes an event on the claim), retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
+- **Tools** (`agent/tools.py`): read tools, the backend payout calculation, `submit_decision` and the legacy `pay_claim`. The durable graph does not expose direct payment to the model.
+- **Middleware** (`agent/middleware.py`): step logging, retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
+- **Durable graph** (`agent/graph.py`): synchronous checkpoints, an approval interrupt, rejection feedback, a separate idempotent payment node and a 30-call limit.
+- **Tracing** (`agent/tracing.py`): optional Langfuse tracing for a claim thread, including resumed work.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
 - **Models**: by default the agent uses LangChain with `openai/gpt-6-luna` through OpenRouter. Set `MODEL_NAME` to use another OpenRouter model, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
@@ -112,20 +116,28 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 
 ### Configuration and environments
 
-| Variable | Meaning | Default |
-|---|---|---|
-| `APP_ENV` | `local`, `development` or `production` | `local` |
-| `DATABASE_PATH` | SQLite file (or `:memory:`) | `undercover.local.db`, `undercover.development.db` or `undercover.db` by environment |
-| `BACKEND_URL` | Where the dashboard and the agent find the backend | `http://127.0.0.1:8000` (dashboard), `http://localhost:8000` (agent) |
-| `LOG_LEVEL` | Backend log level | `DEBUG`, `INFO` or `WARNING` by environment |
-| `OPENROUTER_API_KEY` | Your OpenRouter key, needed to run the real agent | none |
-| `MODEL_NAME` | Overrides the agent's model | `openai/gpt-6-luna` |
-| `AGENT_RUNTIME` | Agent runtime: `langchain` or `ollama` | `langchain` |
-| `OLLAMA_MODEL` | Ollama model when `AGENT_RUNTIME=ollama` | `gemma3:1b` |
+| Variable                                      | Meaning                                                     | Default                                     |
+| --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------- |
+| `APP_ENV`                                     | `local`, `development` or `production`                      | `local`                                     |
+| `DATABASE_PATH`                               | Test-only SQLite path                                       | none                                        |
+| `BACKEND_URL`                                 | Where the dashboard and the agent find the backend          | `http://127.0.0.1:8000`                     |
+| `DATABASE_URL`                                | Required Supabase/Postgres session-pooler connection string | none; startup fails                         |
+| `UNDERCOVER_AGENT`                            | Durable agent service URL                                   | `http://127.0.0.1:8002`                     |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing credentials                       | none                                        |
+| `LOG_LEVEL`                                   | Backend log level                                           | `DEBUG`, `INFO` or `WARNING` by environment |
+| `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent           | none                                        |
+| `MODEL_NAME`                                  | Overrides the agent's model                                 | `openai/gpt-6-luna`                         |
+| `AGENT_RUNTIME`                               | Agent runtime: `langchain` or `ollama`                      | `langchain`                                 |
+| `OLLAMA_MODEL`                                | Ollama model when `AGENT_RUNTIME=ollama`                    | `gemma3:1b`                                 |
 
-Secrets and keys go in `.env` in the repo root (it is not in git). Each environment has its own database file, so they never share data.
+Secrets and keys go in `.env` in the repo root (it is not in git). Each environment should use its own PostgreSQL database or schema.
 
 ### Setup
+
+The application runtime requires `DATABASE_URL` for PostgreSQL or Supabase.
+The backend and LangGraph checkpointer share the `undercover` schema, which is
+created idempotently at startup. SQLite is used only by the offline test
+fixtures and `npm run dev:demo`.
 
 You need: **git**, **uv** (installs Python 3.12 or later for you), **Node.js 26** (see `.nvmrc`) and, for the real agent, an **OpenRouter API key** (openrouter.ai). The agent can also run without a key in demo mode.
 
@@ -150,6 +162,7 @@ Create a file called `.env` in the repo root containing:
 
 ```text
 OPENROUTER_API_KEY=sk-or-your-key-here
+DATABASE_URL=postgresql://user:password@host:5432/postgres
 ```
 
 On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. To use a different or free OpenRouter model, add a line such as `MODEL_NAME=openrouter/free`.
@@ -165,7 +178,7 @@ The Ollama runtime does not need `OPENROUTER_API_KEY`.
 
 ### Run it
 
-**Start the backend and the dashboard**
+**Start the backend, dashboard and agent service**
 
 ```text
 npm run dev
@@ -173,8 +186,11 @@ npm run dev
 
 - Dashboard: <http://localhost:3000>
 - Backend: <http://localhost:8000> (API docs at <http://localhost:8000/docs>)
+- Agent service: <http://localhost:8002/health>
 
-The first start creates `undercover.local.db` from the data in `data/`. Stop with Ctrl+C. To reset all claims, stop the servers and delete `undercover.local.db`.
+The first start creates the `undercover` schema and seeds PostgreSQL from
+`data/`. Stop with Ctrl+C. Reseeding is idempotent; reset development data
+with an explicit database administration operation.
 
 **Run the agent on a claim**
 
@@ -182,13 +198,13 @@ The first start creates `undercover.local.db` from the data in `data/`. Stop wit
 - From the command line, with the backend running:
 
 ```text
-uv run -m agent.worker CLM-1001
+uv run --env-file .env -m agent.worker CLM-1001
 ```
 
 **Run the agent on every waiting claim**
 
 ```text
-uv run -m agent.worker
+uv run --env-file .env -m agent.worker
 ```
 
 It carries on past a failing claim and exits with a non-zero code if any failed.
@@ -203,20 +219,20 @@ This runs the same app, but **Run agent** uses the scripted demo model. Claims o
 
 **Other environments**
 
-- Development: `npm run dev:development` (uses `undercover.development.db`).
-- Production: `npm start` builds the dashboard and starts both servers with `APP_ENV=production` (uses `undercover.db`).
+- Development: `npm run dev:development` (uses the PostgreSQL database in `DATABASE_URL`).
+- Production: `npm start` builds the dashboard and starts all three services with `APP_ENV=production`.
 
 ### Tests and checks
 
-| Command | What it runs |
-|---|---|
-| `npm run check` | Everything below, in order. Must pass before work is done |
-| `npm run check:python` | `ruff` format and lint, `pyright` and `pytest` (with an 80% coverage minimum) |
-| `npm run check:ts` | `prettier`, `eslint`, `tsc` and Vitest (with an 80% coverage minimum) |
-| `npm run test:components` | Cypress component tests |
-| `npm run e2e` | Playwright tests against the real backend and dashboard with the demo agent, on their own ports (8100 and 3100) and an in-memory database |
-| `uv run pytest -q` | Just the Python tests |
-| `npm run format` | Format the code |
+| Command                   | What it runs                                                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`           | Everything below, in order. Must pass before work is done                                                                                 |
+| `npm run check:python`    | `ruff` format and lint, `pyright` and `pytest` (with an 80% coverage minimum)                                                             |
+| `npm run check:ts`        | `prettier`, `eslint`, `tsc` and Vitest (with an 80% coverage minimum)                                                                     |
+| `npm run test:components` | Cypress component tests                                                                                                                   |
+| `npm run e2e`             | Playwright tests against the real backend and dashboard with the demo agent, on their own ports (8100 and 3100) and an in-memory database |
+| `uv run pytest -q`        | Just the Python tests                                                                                                                     |
+| `npm run format`          | Format the code                                                                                                                           |
 
 No test ever calls a model. The git pre-commit hook runs the relevant checks on each commit.
 
@@ -228,7 +244,7 @@ No test ever calls a model. The git pre-commit hook runs the relevant checks on 
 - **Ollama agent cannot connect:** start the Ollama service and pull the configured model, for example `ollama pull gemma3:1b`. Check that `.env` has `AGENT_RUNTIME=ollama`.
 - **A claim stays "In progress":** the agent failed or the server stopped part-way. Check the claim's activity for an `error` step and the backend log. You can run the worker on that claim again, because starting an in-progress claim is allowed.
 - **Port 3000 or 8000 is already in use:** stop the other process, or stop the earlier `npm run dev`.
-- **You want a clean slate:** stop the servers and delete `undercover.local.db`.
+- **You want a clean slate:** stop the servers and use an explicit database administration operation against the configured PostgreSQL database.
 - **`uv` or `npm` is not found after installing:** open a new terminal so the new PATH is picked up.
 
 ## The journey
@@ -249,22 +265,27 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 ### Week 1: Become an AI Engineer
 
 **Day 1: Path to FDE**
+
 - The opening Colab: [Instant gratification](https://colab.research.google.com/drive/1tyDDXRnhdZll3dLpwuo_r3viQL4FzUwo?usp=sharing)
 - [setup/setup.ipynb](setup/setup.ipynb): the same notebook on your own computer, with your key in a `.env` file
 - [setup/INSTRUCTIONS.md](setup/INSTRUCTIONS.md): installing the tools and cloning this repo
 
 **Day 2: Frontier LLMs & Agents**
+
 - Lab: [labs/week1day2.ipynb](labs/week1day2.ipynb), or [labs/week1day2free.ipynb](labs/week1day2free.ipynb) on free models
 
 **Day 3: Coding Agents & ADLC**
+
 - Installing a coding agent: [setup/INSTRUCTIONS.md](setup/INSTRUCTIONS.md#week-1-day-3)
 - Your coding agent builds the pilot on `main` from the documents in [docs/](docs/)
 - My build: `git checkout week1day3-end`
 
 **Day 4: Open-Source, Local, Token Cost**
+
 - Lab: [labs/week1day4.ipynb](labs/week1day4.ipynb), or [labs/week1day4free.ipynb](labs/week1day4free.ipynb) on free models, or [labs/week1day4cpu.ipynb](labs/week1day4cpu.ipynb) for a computer without a GPU
 
 **Day 5: Harness Engineering**
+
 - To start from my build: `git checkout week1day5-start`
 - Lab 1: [labs/week1day5_lab1.ipynb](labs/week1day5_lab1.ipynb), the Claude Agent SDK
 - Lab 2: [labs/week1day5_lab2.ipynb](labs/week1day5_lab2.ipynb), Deep Agents, or [labs/week1day5_lab2free.ipynb](labs/week1day5_lab2free.ipynb) on free models
@@ -274,24 +295,29 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 ### Week 2: Become an AI Architect
 
 **Day 1: Agent Architecture, Evals, Observability**
+
 - Lab: [labs/week2day1.ipynb](labs/week2day1.ipynb), or [labs/week2day1free.ipynb](labs/week2day1free.ipynb) on free models
 
 **Day 2: Agentic RAG, MCP, Memory**
+
 - Lab: [labs/week2day2.ipynb](labs/week2day2.ipynb), or [labs/week2day2free.ipynb](labs/week2day2free.ipynb) on free models
 
 **Day 3: Durable State & Human in the Loop**
+
 - To start from my build: `git checkout week2day3-start`
 - Lab: [labs/week2day3.ipynb](labs/week2day3.ipynb), or [labs/week2day3free.ipynb](labs/week2day3free.ipynb) on free models
 - Product brief: [labs/week2day3_product_DURABLE.md](labs/week2day3_product_DURABLE.md), copied to `docs/DURABLE.md`
 - My build: `git checkout week2day3-end`, then `npm run seed` before your first `npm run dev`
 
 **Day 4: Agent Swarms**
+
 - To start from my build: `git checkout week2day4-start`
 - Lab: [labs/week2day4.ipynb](labs/week2day4.ipynb), or [labs/week2day4free.ipynb](labs/week2day4free.ipynb) on free models
 - Product brief: [labs/week2day4_product_SWARM.md](labs/week2day4_product_SWARM.md), copied to `docs/SWARM.md`
 - My build: `git checkout week2day4-end`
 
 **Day 5: Self-Improvement, RSI**
+
 - To start from my build: `git checkout week2day5-start`
 - Lab: [labs/week2day5.ipynb](labs/week2day5.ipynb), or [labs/week2day5free.ipynb](labs/week2day5free.ipynb) on free models
 - Product brief: [labs/week2day5_product_IMPROVE.md](labs/week2day5_product_IMPROVE.md), copied to `docs/IMPROVE.md`
@@ -302,9 +328,11 @@ Commit your own changes before you switch branches. Your `.env` file isn't in gi
 This week UnderCover goes into production on AWS, and the free route uses Render. To see what you're spending on AWS, run `uv run monitor.py`.
 
 **Day 1: AI Solutions Architect**
+
 - Lab: [labs/week3day1.ipynb](labs/week3day1.ipynb), setting up AWS, or [labs/week3day1free.ipynb](labs/week3day1free.ipynb), setting up Render
 
 **Day 2: Security, Guardrails, API Gateways**
+
 - To start from my build: `git checkout week3day2-start`
 - Lab 1: [labs/week3day2_lab1.ipynb](labs/week3day2_lab1.ipynb), or [labs/week3day2_lab1free.ipynb](labs/week3day2_lab1free.ipynb) on free models
 - Product brief: [labs/week3day2_product_SECURE.md](labs/week3day2_product_SECURE.md), copied to `docs/SECURE.md`
@@ -312,12 +340,14 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 - Lab 2: [labs/week3day2_lab2.ipynb](labs/week3day2_lab2.ipynb) on AWS, or [labs/week3day2_lab2free.ipynb](labs/week3day2_lab2free.ipynb) on Render
 
 **Day 3: Enterprise Context Layer & Integrations**
+
 - To start from my build: `git checkout week3day3-start`
 - Product brief: [labs/week3day3_product_CONTEXT.md](labs/week3day3_product_CONTEXT.md), copied to `docs/CONTEXT.md`
 - My build: `git checkout week3day3-end`
 - Lab: [labs/week3day3.ipynb](labs/week3day3.ipynb) on AWS, or [labs/week3day3free.ipynb](labs/week3day3free.ipynb) on your own computer
 
 **Day 4: Production Deployment**
+
 - To start from my build: `git checkout week3day4-start`
 - Lab 1: [labs/week3day4_lab1.ipynb](labs/week3day4_lab1.ipynb), AgentCore Runtime
 - Product brief: [labs/week3day4_product_RUNTIME.md](labs/week3day4_product_RUNTIME.md), copied to `docs/RUNTIME.md`
@@ -325,6 +355,7 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 - Lab 2: [labs/week3day4_lab2.ipynb](labs/week3day4_lab2.ipynb) on AWS, or [labs/week3day4_lab2free.ipynb](labs/week3day4_lab2free.ipynb) on Render
 
 **Day 5: Capstone**
+
 - To start from my build: `git checkout week3day5-start`
 - Product brief: [labs/week3day5_product_COPILOT.md](labs/week3day5_product_COPILOT.md), copied to `docs/COPILOT.md`
 - My build: `git checkout week3day5-end`
@@ -333,23 +364,23 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 
 ## The branches
 
-| Command | What it gets you |
-|---|---|
-| `git checkout main` | The starting point: setup, labs, guides, data, and the product's documents and skeleton before the Week 1 Day 3 build |
-| `git checkout week1day3-end` | The pilot: a FastAPI backend, a dashboard for claims handlers and a first agent |
-| `git checkout week1day5-start` | My build so far, with the brief in `docs/HARNESS.md` |
-| `git checkout week1day5-end` | The agent's harness: its tools, middleware and instructions, and the claims manual as documents it can search |
-| `git checkout week2day3-start` | My build so far, with the brief in `docs/DURABLE.md` |
-| `git checkout week2day3-end` | Durable state: Supabase, the claim agent as a LangGraph graph that carries on after a restart, and the payout rules |
-| `git checkout week2day4-start` | My build so far, with the brief in `docs/SWARM.md` |
-| `git checkout week2day4-end` | The swarm: a dispatcher, started from the dashboard, that works the claims with up to 25 claim agents in parallel |
-| `git checkout week2day5-start` | My build so far, with the brief in `docs/IMPROVE.md` |
-| `git checkout week2day5-end` | Self-improvement: the agent's configuration in versions, an improver agent whose changes a handler approves, and sign-in for handlers |
-| `git checkout week3day2-start` | My build so far, with the brief in `docs/SECURE.md` |
-| `git checkout week3day2-end` | Security: an API key for the agent, a check for instructions hidden in claims, and the app ready to run on Lambda |
-| `git checkout week3day3-start` | My build so far, with the brief in `docs/CONTEXT.md` |
-| `git checkout week3day3-end` | The context layer as its own MCP server, a memory for the agent, and the agent's tools through the Gateway |
-| `git checkout week3day4-start` | My build so far, with the brief in `docs/RUNTIME.md` and the `runtime/` and `agentcore/` folders for deploying the agent |
-| `git checkout week3day4-end` | The agent as an AgentCore app, and Sign off or Send back for a claim waiting on a handler |
-| `git checkout week3day5-start` | My build so far, with the brief in `docs/COPILOT.md` |
-| `git checkout week3day5-end` | The finished product, with the UnderCover Copilot, a chat for handlers in the dashboard's sidebar |
+| Command                        | What it gets you                                                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `git checkout main`            | The starting point: setup, labs, guides, data, and the product's documents and skeleton before the Week 1 Day 3 build                 |
+| `git checkout week1day3-end`   | The pilot: a FastAPI backend, a dashboard for claims handlers and a first agent                                                       |
+| `git checkout week1day5-start` | My build so far, with the brief in `docs/HARNESS.md`                                                                                  |
+| `git checkout week1day5-end`   | The agent's harness: its tools, middleware and instructions, and the claims manual as documents it can search                         |
+| `git checkout week2day3-start` | My build so far, with the brief in `docs/DURABLE.md`                                                                                  |
+| `git checkout week2day3-end`   | Durable state: Supabase, the claim agent as a LangGraph graph that carries on after a restart, and the payout rules                   |
+| `git checkout week2day4-start` | My build so far, with the brief in `docs/SWARM.md`                                                                                    |
+| `git checkout week2day4-end`   | The swarm: a dispatcher, started from the dashboard, that works the claims with up to 25 claim agents in parallel                     |
+| `git checkout week2day5-start` | My build so far, with the brief in `docs/IMPROVE.md`                                                                                  |
+| `git checkout week2day5-end`   | Self-improvement: the agent's configuration in versions, an improver agent whose changes a handler approves, and sign-in for handlers |
+| `git checkout week3day2-start` | My build so far, with the brief in `docs/SECURE.md`                                                                                   |
+| `git checkout week3day2-end`   | Security: an API key for the agent, a check for instructions hidden in claims, and the app ready to run on Lambda                     |
+| `git checkout week3day3-start` | My build so far, with the brief in `docs/CONTEXT.md`                                                                                  |
+| `git checkout week3day3-end`   | The context layer as its own MCP server, a memory for the agent, and the agent's tools through the Gateway                            |
+| `git checkout week3day4-start` | My build so far, with the brief in `docs/RUNTIME.md` and the `runtime/` and `agentcore/` folders for deploying the agent              |
+| `git checkout week3day4-end`   | The agent as an AgentCore app, and Sign off or Send back for a claim waiting on a handler                                             |
+| `git checkout week3day5-start` | My build so far, with the brief in `docs/COPILOT.md`                                                                                  |
+| `git checkout week3day5-end`   | The finished product, with the UnderCover Copilot, a chat for handlers in the dashboard's sidebar                                     |

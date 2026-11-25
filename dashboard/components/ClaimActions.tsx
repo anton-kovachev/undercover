@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { api } from "../lib/api";
+import { useHandlerAccess } from "../lib/handlerAccess";
+import { useConfirmDialog } from "./useConfirmDialog";
+import type { HandlerAccess } from "../lib/handlerAccess";
 import type { Claim, Handler } from "../lib/types";
 
 function errorText(failure: unknown): string {
@@ -11,55 +14,264 @@ function errorText(failure: unknown): string {
 export function RunAgentButton({
   claimId,
   onStarted,
-}: Readonly<{ claimId: string; onStarted: () => void }>) {
+  onBusyChange,
+}: Readonly<{
+  claimId: string;
+  onStarted: () => void;
+  onBusyChange: (busy: boolean) => void;
+}>) {
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const run = () => {
     setError(null);
-    api.runAgent(claimId).then(onStarted, (failure: unknown) => {
-      setError(errorText(failure));
-    });
+    setBusy(true);
+    onBusyChange(true);
+    api
+      .runAgent(claimId)
+      .then(onStarted, (failure: unknown) => {
+        setError(errorText(failure));
+      })
+      .finally(() => {
+        setBusy(false);
+        onBusyChange(false);
+      });
   };
 
   return (
     <div>
-      <button className="primary" onClick={run} type="button">
-        Run agent
+      <button className="primary" disabled={busy} onClick={run} type="button">
+        {busy ? "Starting..." : "Run agent"}
       </button>
       {error && <p role="alert">{error}</p>}
     </div>
   );
 }
 
+export function RetryAgentButton({
+  claimId,
+  onStarted,
+  onBusyChange,
+}: Readonly<{
+  claimId: string;
+  onStarted: () => void;
+  onBusyChange: (busy: boolean) => void;
+}>) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const retry = () => {
+    setError(null);
+    setBusy(true);
+    onBusyChange(true);
+    api
+      .retryAgent(claimId)
+      .then(onStarted, (failure: unknown) => {
+        setError(errorText(failure));
+      })
+      .finally(() => {
+        setBusy(false);
+        onBusyChange(false);
+      });
+  };
+
+  return (
+    <div>
+      <button className="primary" disabled={busy} onClick={retry} type="button">
+        {busy ? "Retrying..." : "Retry claim"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+export function ResetClaimButton({
+  claimId,
+  onReset,
+  onBusyChange,
+}: Readonly<{
+  claimId: string;
+  onReset: () => void;
+  onBusyChange: (busy: boolean) => void;
+}>) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reset = () => {
+    setError(null);
+    setBusy(true);
+    onBusyChange(true);
+    api
+      .resetClaim(claimId)
+      .then(onReset, (failure: unknown) => {
+        setError(errorText(failure));
+      })
+      .finally(() => {
+        setBusy(false);
+        onBusyChange(false);
+      });
+  };
+
+  const { ask, dialog } = useConfirmDialog();
+
+  return (
+    <div>
+      <button
+        className="secondary"
+        disabled={busy}
+        onClick={() => {
+          ask(
+            {
+              title: "Reset this claim?",
+              message:
+                "The claim goes back to waiting and its decision and events are cleared.",
+              confirmLabel: "Reset claim",
+            },
+            reset,
+          );
+        }}
+        type="button"
+      >
+        {busy ? "Resetting..." : "Reset claim"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {dialog}
+    </div>
+  );
+}
+
+function chosenHandlerId(
+  access: HandlerAccess,
+  picked: string,
+  allowed: Handler[],
+): string {
+  if (!access.configured) {
+    return picked || allowed[0]?.handler_id || "";
+  }
+  return access.canApprove ? (access.handler?.handler_id ?? "") : "";
+}
+
 export function SignOffPanel({
   claim,
   handlers,
   onDone,
-}: Readonly<{ claim: Claim; handlers: Handler[]; onDone: () => void }>) {
+  onBusyChange,
+}: Readonly<{
+  claim: Claim;
+  handlers: Handler[];
+  onDone: () => void;
+  onBusyChange: (busy: boolean) => void;
+}>) {
+  const access = useHandlerAccess(handlers);
   const allowed = handlers.filter((handler) => handler.can_approve_over_limit);
   const [handlerId, setHandlerId] = useState("");
+  const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const chosen = handlerId || allowed[0]?.handler_id || "";
+  const [busy, setBusy] = useState(false);
+  const chosen = chosenHandlerId(access, handlerId, allowed);
 
   const signOffAndPay = () => {
     setError(null);
+    setBusy(true);
+    onBusyChange(true);
     api
       .signOff(claim.claim_id, chosen)
-      .then(() => api.pay(claim.claim_id, claim.payout ?? 0))
+      .then((updatedClaim) =>
+        updatedClaim.status === "decided"
+          ? api.pay(claim.claim_id, claim.payout ?? 0)
+          : undefined,
+      )
       .then(onDone, (failure: unknown) => {
         setError(errorText(failure));
-        onDone();
+      })
+      .finally(() => {
+        setBusy(false);
+        onBusyChange(false);
+      });
+  };
+
+  const reject = () => {
+    setError(null);
+    setBusy(true);
+    onBusyChange(true);
+    api
+      .rejectSignOff(claim.claim_id, chosen, note)
+      .then(onDone, (failure: unknown) => {
+        setError(errorText(failure));
+      })
+      .finally(() => {
+        setBusy(false);
+        onBusyChange(false);
       });
   };
 
   return (
     <div className="signoff">
-      <label>
-        Handler
-        <select
-          value={chosen}
+      <SignOffHandler
+        access={access}
+        allowed={allowed}
+        chosen={chosen}
+        busy={busy}
+        onChoose={setHandlerId}
+      />
+      <div className="signoff-field signoff-note">
+        <label htmlFor="signoff-note">Rejection note</label>
+        <textarea
+          id="signoff-note"
+          value={note}
+          disabled={busy}
           onChange={(event) => {
-            setHandlerId(event.target.value);
+            setNote(event.target.value);
+          }}
+          placeholder="Explain what needs reviewing"
+        />
+      </div>
+      <div className="signoff-actions">
+        <button
+          className="primary"
+          onClick={signOffAndPay}
+          type="button"
+          disabled={busy || !chosen}
+        >
+          {busy ? "Saving..." : "Approve and pay"}
+        </button>
+        <button
+          className="danger"
+          onClick={reject}
+          type="button"
+          disabled={busy || !chosen || !note.trim()}
+        >
+          Reject and review
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SignOffHandler({
+  access,
+  allowed,
+  chosen,
+  busy,
+  onChoose,
+}: Readonly<{
+  access: HandlerAccess;
+  allowed: Handler[];
+  chosen: string;
+  busy: boolean;
+  onChoose: (handlerId: string) => void;
+}>) {
+  if (!access.configured) {
+    return (
+      <div className="signoff-field">
+        <label htmlFor="signoff-handler">Handler</label>
+        <select
+          id="signoff-handler"
+          value={chosen}
+          disabled={busy}
+          onChange={(event) => {
+            onChoose(event.target.value);
           }}
         >
           {allowed.map((handler) => (
@@ -68,11 +280,19 @@ export function SignOffPanel({
             </option>
           ))}
         </select>
-      </label>
-      <button className="primary" onClick={signOffAndPay} type="button">
-        Sign off and pay
-      </button>
-      {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="signoff-field">
+      {access.canApprove && access.handler ? (
+        <p>Signing off as {access.handler.name}</p>
+      ) : (
+        <p role="alert">
+          You cannot approve or reject this payout, because it is over the
+          approval limit. {access.reason}
+        </p>
+      )}
     </div>
   );
 }

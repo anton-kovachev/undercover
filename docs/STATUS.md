@@ -2,22 +2,54 @@
 
 The pilot plan (`docs/PLAN.md`) is done: all six phases.
 
-- `backend/`: FastAPI and SQLite, seeded from `data/` at startup. Read operations: `list_claims`, `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `get_instructions`, `list_handlers`, `health`. Actions: `start_claim`, `record_decision`, `record_event`, `sign_off_claim`, `pay_claim`. A payout over $1,000 puts the claim in `waiting_for_sign_off`, and `pay_claim` returns 409 until a handler signs off. `settings.py` picks local, development or production from `APP_ENV`
+- `backend/`: FastAPI with PostgreSQL/Supabase from `DATABASE_URL`, seeded from `data/` at startup. Read operations: `list_claims`, `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `get_instructions`, `list_handlers`, `health`. Actions: `start_claim`, `record_decision`, `record_event`, `sign_off_claim`, `reject_sign_off`, `pay_claim`. A payout over $1,000 puts the claim in `waiting_for_sign_off`, and `pay_claim` returns 409 until a handler signs off. `settings.py` picks local, development or production from `APP_ENV`; application startup fails if `DATABASE_URL` is absent`
 - `backend` also has `run_agent` (`POST /api/claims/{id}/run`, runs the agent in the background) and `get_approval_limit`. `backend/demo_app.py` runs the same app with a scripted agent, for use without an API key (`npm run dev:demo`)
-- `agent/`: `run(claim_id, thread_id)` uses the tools in `tools.py` (read claim, policy, history, wording; `calculate`; `submit_decision`; `pay_claim`) and the middleware in `middleware.py` (step logging, tool retry, backend refusals as text, a payout guardrail, a model call limit). Instructions come from the backend. A claim the model leaves undecided is referred. `uv run -m agent.worker` decides every waiting claim, or one claim given as an argument. `MODEL_NAME` picks the model
-- `dashboard/`: Next.js (App Router, TypeScript), brand fonts and colors, light and dark mode. Pages: the claims queue (`/`, status filter and counts), a claim (`/claims/{id}`: story, items, documents, policy, history, decision, sign-off and payment, live agent activity that polls while the agent works, a Run agent button on waiting claims, and Sign off and pay with a handler picker on claims waiting for sign-off) and the read-only agent instructions (`/instructions`). `lib/api.ts` is the typed API client
+- `agent/`: the queue coordinator uses `create_agent`; `run_durable` uses the hand-written LangGraph with checkpointed sign-off interrupts, rejection feedback and a separate payment node. The service is `uv run -m agent --service` on port 8002. Instructions come from the backend. `uv run -m agent.worker` decides every waiting claim, or one claim given as an argument. `MODEL_NAME` picks the model. The model-free dispatcher is available at the agent service `/dispatch` endpoint and accepts concurrency from 1 to 25 (default 3); dispatches persist through the existing harness run records. Model usage and active claim timing are recorded in PostgreSQL/SQLite-compatible `model_usage` and `claim_timing` tables.
+- `dashboard/`: Next.js (App Router, TypeScript), brand fonts and colors, light and dark mode. When Supabase browser variables are configured, `AuthGate` requires a session, `AuthPanel` signs handlers in with email and password, `lib/api.ts` sends the bearer token, and `UserMenu` signs out. The dedicated `/login` page shows the handler login or a clear configuration message; the client accepts `NEXT_PUBLIC_SUPABASE_*` and the lab-compatible `VITE_SUPABASE_*` names. Pages: the claims queue (`/`, status filter and counts, plus approved, declined and referred pie charts grouped by policy wording category; hover a slice for its exact percentage), a claim (`/claims/{id}`: story, items, documents, policy, history, decision, sign-off and payment, live agent activity that polls while the agent works, a Run agent button on waiting claims, and Sign off and pay with a handler picker on claims waiting for sign-off), the read-only agent instructions (`/instructions`), the scoreboard (`/scoreboard`), configuration (`/configuration`), settings (`/settings`) and improvement rounds (`/improvement`: durable round status, history, start/stop controls and proposal approval or rejection). `lib/api.ts` is the typed API client
+- The swarm evaluation slice now seeds held-out answer keys into dedicated
+  tables, creates isolated evaluation claim copies with new IDs, excludes those
+  copies from the queue and dispatch discovery, calculates persisted scoreboard
+  measures, and exposes `/scoreboard` with evaluation detail and claim
+  comparisons. Evaluation copies cannot be signed off or paid. The live
+  evaluation service path is present but still needs restart/stop validation.
+- The queue, held-out, harder and even-harder evaluation decision files include
+  item-level reasons and approved amounts; existing evaluation scoring remains
+  based on decision and payout.
+- The Week 2 Day 5 lab reports item-level policy mismatch and missing-item
+  metrics, using JSON-compatible numeric scores in improver evaluation results.
+- When an LLM or inference provider fails, the claim is marked **Error** with its failure reason. The queue and claim page show that reason as a status tooltip, and the claim page has a Retry claim button that starts a fresh worker. Provider reasoning included in an agent message is logged as a separate activity event when available.
+- Failed claims can be retried in bulk from the queue with a bounded concurrent dispatch. Individual retry still starts only the selected claim's durable graph, and failed claim detail pages show the persisted failure description, including the exception type and message when available.
+- Queue runs can be paused, resumed from each claim's saved LangGraph checkpoint, or cancelled from the current-run panel. Pausing preserves unfinished claims and checkpoints; cancellation marks unfinished run items as cancelled without deleting claim state.
+- Active, decided and errored live claims can be reset individually from their detail page or globally from the queue with `POST /api/claims/{claim_id}/reset` and `POST /api/claims/reset` using `{"claim_ids": []}` for all eligible claims. Reset clears decisions, payments, events, harness records, usage, timing, recovery metadata and durable checkpoints, then returns claims to `waiting`; evaluation copies and already-waiting claims cannot be reset.
 - `e2e/`: Playwright tests (`claims.spec.ts`) against the real dashboard and the demo-mode backend on ports 3100 and 8100 with an in-memory database: the queue and filter, running the agent, a payout over the limit blocked then signed off, the instructions page and light and dark mode. Cypress component tests live next to the components (`*.cy.tsx`)
 - `README.md` documents the project with setup and run instructions for Windows and Mac
 
+Durable state implementation now includes:
+
+- `backend/payout.py` and `POST /api/payout` own the payout calculation used by
+  the agent, including the sign-off flag.
+- The database uses the Postgres/Supabase URL, creates the `undercover` schema,
+  persists attempt/thread and sign-off
+  metadata, and keeps repeat payments and identical decisions idempotent.
+  Payments are also stored in a unique-per-claim `payments` table, alongside
+  the LangGraph checkpoint tables in the Postgres schema.
+- `agent/graph.py` provides the synchronous LangGraph claim graph with an
+  interrupt for handler sign-off, rejection feedback, and a separate payment
+  node. `agent --service` exposes the service on port 8002; `npm run dev`
+  starts it beside the backend and dashboard.
+- Langfuse tracing is optional and disabled when its keys are absent. The
+  Playwright environment explicitly disables external database, tracing and
+  agent-service access.
+- The dashboard shows sign-off status and handler notes and can reject a
+  proposed payout for re-review.
+
 How to run it (Node 26 is required, see `.nvmrc`; run `uv sync` and `npm install` first, and put `OPENROUTER_API_KEY` in `.env` for the real agent):
 
-- Local: `npm run dev` (backend on 8000, dashboard on 3000, database `undercover.local.db`)
-- Local with the scripted agent and no API key: `npm run dev:demo`
-- Development: `npm run dev:development` (`APP_ENV=development`, database `undercover.development.db`)
-- Production: `npm start` (builds the dashboard, then runs both servers with `APP_ENV=production`, database `undercover.db`)
+- Local/development/production: set `DATABASE_URL` to a PostgreSQL/Supabase database, then use `npm run dev`, `npm run dev:development` or `npm start`. The backend and LangGraph checkpoint saver share the `undercover` schema.
+- Local with the scripted agent and no API key: `npm run dev:demo` uses an isolated in-memory SQLite fixture for the demo only.
 - Agent on the command line: `uv run -m agent.worker CLM-1001`, or `uv run -m agent.worker` for every waiting claim
 - Everything checked: `npm run check`
 
-Deviations from the plan: a payout is capped by the amount claimed, not by per-category plan limits (the agent works the plan limits out from the wording); sign-off moves a claim to decided and payment is a separate call, so the dashboard does both with one button; starting a claim that is already in progress is allowed, so a stuck claim can be run again.
+Implementation notes: the payout is capped by the amount claimed, not by per-category plan limits (the agent works the plan limits out from the wording). PostgreSQL is the application runtime database; the `undercover` schema contains the application tables and LangGraph checkpoint tables. A claim's attempt and thread are persisted before execution, graph checkpoints use `durability="sync"`, and the worker resumes saved `waiting`/`in_progress` threads after a restart. Durable sign-off keeps the claim in progress while the saved approval is dispatched to the agent; the legacy direct payment route remains compatible for local tests. Starting a claim that is already in progress is allowed, so a stuck claim can be run again. A missing `DATABASE_URL` fails application startup rather than creating a local database file.
 
 Brand notes: the brand file names Sea Green and Coral without hex values, so the dashboard uses `#2E9E83` and `#F4845F`.

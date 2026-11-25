@@ -43,19 +43,23 @@ def test_worker_carries_on_past_a_failure(monkeypatch: pytest.MonkeyPatch) -> No
         done.append(claim_id)
         return thread_id
 
-    monkeypatch.setattr(worker, "waiting_claim_ids", lambda: ["CLM-1", "CLM-2"])
+    monkeypatch.setattr(
+        worker,
+        "waiting_claims",
+        lambda: [{"claim_id": "CLM-1"}, {"claim_id": "CLM-2"}],
+    )
     monkeypatch.setattr(worker, "run", fake_run)
     assert worker.work_queue() == 1
     assert done == ["CLM-2"]
 
 
-def test_worker_lists_only_waiting_claims(
+def test_worker_lists_waiting_and_recoverable_claims(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client.post("/api/claims/CLM-1001/start")
     monkeypatch.setattr(worker, "backend_client", lambda: http(client))
     ids = worker.waiting_claim_ids()
-    assert "CLM-1001" not in ids
+    assert "CLM-1001" in ids
     assert "CLM-1002" in ids
 
 

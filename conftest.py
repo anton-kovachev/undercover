@@ -17,6 +17,7 @@ def settings() -> Settings:
         database_path=":memory:",
         backend_url="http://testserver",
         log_level="WARNING",
+        allow_sqlite=True,
     )
 
 
@@ -27,9 +28,35 @@ def app(settings: Settings) -> FastAPI:
 
 
 @pytest.fixture
+def durable_app(settings: Settings) -> FastAPI:
+    """A fresh app configured to resume durable agent threads."""
+    durable_settings = Settings(
+        environment=settings.environment,
+        database_path=settings.database_path,
+        backend_url=settings.backend_url,
+        log_level=settings.log_level,
+        agent_url="http://agent.test",
+        database_url=settings.database_url,
+        allow_sqlite=settings.allow_sqlite,
+    )
+    return create_app(
+        durable_settings,
+        runner=lambda claim_id, thread_id: None,
+        resume_runner=lambda claim_id, thread_id, status, handler_id, note: None,
+    )
+
+
+@pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
     """A client whose app has started and seeded its database."""
     with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def durable_client(durable_app: FastAPI) -> Iterator[TestClient]:
+    """A client whose app uses durable sign-off transitions."""
+    with TestClient(durable_app) as test_client:
         yield test_client
 
 

@@ -4,10 +4,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   decidedClaim,
+  errorClaim,
   fullClaim,
   handlers,
   signOffClaim,
@@ -16,7 +18,16 @@ import {
 import { stubFetch } from "../test-data/fakeFetch";
 import { ClaimView } from "./ClaimView";
 
+const auth = vi.hoisted(() => ({
+  configured: false,
+  session: null as { user: { email: string } } | null,
+}));
+
+vi.mock("../lib/auth", () => ({ useAuth: () => auth }));
+
 afterEach(() => {
+  auth.configured = false;
+  auth.session = null;
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -71,26 +82,102 @@ it("shows the error when the agent cannot start", async () => {
   );
 });
 
+it("shows an error reason and retries a failed claim", async () => {
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1007": fullClaim(errorClaim),
+    "POST /api/claims/CLM-1007/retry": {
+      claim_id: "CLM-1007",
+      thread_id: "retry-thread",
+    },
+  });
+  render(<ClaimView claimId="CLM-1007" />);
+  expect(
+    await screen.findByTitle("The inference provider timed out."),
+  ).toBeDefined();
+  fireEvent.click(screen.getByText("Retry claim"));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1007/retry",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+  expect(screen.getByText("Failure details")).toBeDefined();
+  expect(screen.getByText("The inference provider timed out.")).toBeDefined();
+});
+
 it("signs off and pays a claim waiting for sign-off", async () => {
   const fetchMock = stubFetch({
     ...reference,
     "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
-    "POST /api/claims/CLM-1003/sign-off": {},
+    "POST /api/claims/CLM-1003/sign-off": {
+      ...fullClaim({ ...signOffClaim, status: "decided" }),
+    },
     "POST /api/claims/CLM-1003/payment": {},
   });
   render(<ClaimView claimId="CLM-1003" />);
-  expect(await screen.findByText("Sign off and pay")).toBeDefined();
+  expect(await screen.findByText("Approve and pay")).toBeDefined();
   expect(screen.queryByText("Sam Reed")).toBeNull();
   fireEvent.change(screen.getByRole("combobox"), {
     target: { value: "HND-1" },
   });
-  fireEvent.click(screen.getByText("Sign off and pay"));
+  fireEvent.click(screen.getByText("Approve and pay"));
   await waitFor(() => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/claims/CLM-1003/payment",
       expect.objectContaining({ body: JSON.stringify({ amount: 3750 }) }),
     );
   });
+});
+
+it("rejects a sign-off with feedback for agent review", async () => {
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
+    "POST /api/claims/CLM-1003/reject-sign-off": {
+      ...fullClaim({ ...signOffClaim, status: "in_progress" }),
+    },
+  });
+  render(<ClaimView claimId="CLM-1003" />);
+  expect(await screen.findByText("Reject and review")).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Rejection note"), {
+    target: { value: "Please review the hotel limit." },
+  });
+  fireEvent.click(screen.getByText("Reject and review"));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1003/reject-sign-off",
+      expect.objectContaining({
+        body: JSON.stringify({
+          handler_id: "HND-1",
+          note: "Please review the hotel limit.",
+        }),
+      }),
+    );
+  });
+});
+
+it("lets the durable agent pay after an approved sign-off", async () => {
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
+    "POST /api/claims/CLM-1003/sign-off": {
+      ...fullClaim({ ...signOffClaim, status: "in_progress" }),
+    },
+  });
+  render(<ClaimView claimId="CLM-1003" />);
+  fireEvent.click(await screen.findByText("Approve and pay"));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1003/sign-off",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+  expect(
+    fetchMock.mock.calls.some(
+      ([url]) => url === "/api/claims/CLM-1003/payment",
+    ),
+  ).toBe(false);
 });
 
 it("shows the error when sign-off is refused", async () => {
@@ -100,7 +187,7 @@ it("shows the error when sign-off is refused", async () => {
     "POST /api/claims/CLM-1003/sign-off": new Error("Handler cannot sign off"),
   });
   render(<ClaimView claimId="CLM-1003" />);
-  fireEvent.click(await screen.findByText("Sign off and pay"));
+  fireEvent.click(await screen.findByText("Approve and pay"));
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Handler cannot sign off",
   );
@@ -132,6 +219,57 @@ it("shows an unsigned and unpaid decision", async () => {
   expect(screen.getByText("Not paid")).toBeDefined();
 });
 
+it("resets a decided claim to its initial state", async () => {
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1004": fullClaim(decidedClaim),
+    "POST /api/claims/CLM-1004/reset": fullClaim(waitingClaim),
+  });
+  render(<ClaimView claimId="CLM-1004" />);
+
+  fireEvent.click(await screen.findByText("Reset claim"));
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Reset claim",
+    }),
+  );
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1004/reset",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+});
+
+it("offers reset for a claim that is in progress", async () => {
+  const activeClaim = {
+    ...waitingClaim,
+    claim_id: "CLM-1004",
+    status: "in_progress" as const,
+  };
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1004": fullClaim(activeClaim),
+    "POST /api/claims/CLM-1004/reset": fullClaim(waitingClaim),
+  });
+  render(<ClaimView claimId="CLM-1004" />);
+
+  fireEvent.click(await screen.findByText("Reset claim"));
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Reset claim",
+    }),
+  );
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1004/reset",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+});
+
 it("keeps polling while the agent works", async () => {
   const running = {
     ...fullClaim(waitingClaim),
@@ -159,4 +297,49 @@ it("shows an error for a claim that cannot be loaded", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Could not load",
   );
+});
+
+it("signs off as the signed-in handler without a handler list", async () => {
+  auth.configured = true;
+  auth.session = { user: { email: "Dana.Whitfield@undercover.example" } };
+  const fetchMock = stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
+    "POST /api/claims/CLM-1003/sign-off": {
+      ...signOffClaim,
+      status: "decided",
+    },
+    "POST /api/claims/CLM-1003/payment": {},
+  });
+  render(<ClaimView claimId="CLM-1003" />);
+
+  expect(
+    await screen.findByText("Signing off as Dana Whitfield"),
+  ).toBeDefined();
+  expect(screen.queryByLabelText("Handler")).toBeNull();
+  fireEvent.click(screen.getByText("Approve and pay"));
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/claims/CLM-1003/sign-off",
+      expect.objectContaining({
+        body: JSON.stringify({ handler_id: "HND-1" }),
+      }),
+    );
+  });
+});
+
+it("tells a handler who cannot sign off over the limit why the action is off", async () => {
+  auth.configured = true;
+  auth.session = { user: { email: "sam.reed@undercover.example" } };
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
+  });
+  render(<ClaimView claimId="CLM-1003" />);
+
+  const notice = await screen.findByText(/You cannot approve or reject/);
+  expect(notice.textContent).toContain("Sam Reed cannot sign off payouts");
+  const approve: HTMLButtonElement = screen.getByText("Approve and pay");
+  expect(approve.disabled).toBe(true);
 });

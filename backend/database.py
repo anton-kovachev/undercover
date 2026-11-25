@@ -1,10 +1,13 @@
-"""A small SQLite wrapper that is safe to share between request threads."""
+"""Application persistence with PostgreSQL as the production backend."""
 
 import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
+
+import psycopg
+from psycopg.rows import dict_row
 
 Record = dict[str, Any]
 
@@ -31,7 +34,16 @@ CREATE TABLE IF NOT EXISTS claims (
     signed_off_by TEXT,
     signed_off_at TEXT,
     paid_amount REAL,
-    paid_at TEXT
+    paid_at TEXT,
+    error_reason TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    thread_id TEXT,
+    sign_off_status TEXT,
+    sign_off_note TEXT,
+    sign_off_requested_at TEXT,
+    dispatch_status TEXT,
+    recovery_status TEXT,
+    last_checkpoint_at TEXT
 );
 CREATE TABLE IF NOT EXISTS reference (
     kind TEXT NOT NULL,
@@ -46,39 +58,586 @@ CREATE TABLE IF NOT EXISTS events (
     message TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS payments (
+    payment_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL UNIQUE REFERENCES claims (claim_id),
+    amount REAL NOT NULL,
+    paid_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_runs (
+    run_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    claim_cap INTEGER NOT NULL,
+    summary TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_todos (
+    todo_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES harness_runs (run_id),
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    status TEXT NOT NULL,
+    outcome TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (run_id, claim_id)
+);
+CREATE TABLE IF NOT EXISTS harness_activity (
+    activity_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES harness_runs (run_id),
+    claim_id TEXT REFERENCES claims (claim_id),
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_harness (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    retry_disabled INTEGER NOT NULL DEFAULT 0,
+    failure_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+    usage_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    evaluation_id TEXT,
+    claim_id TEXT REFERENCES claims (claim_id),
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (usage_id)
+);
+CREATE TABLE IF NOT EXISTS claim_timing (
+    timing_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    evaluation_id TEXT,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    attempt INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    duration_seconds REAL NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    UNIQUE (timing_id)
+);
+CREATE TABLE IF NOT EXISTS evaluation_sets (
+    set_label TEXT NOT NULL,
+    source_claim_id TEXT NOT NULL,
+    source_claim TEXT,
+    handler_decision TEXT NOT NULL,
+    handler_payout REAL NOT NULL,
+    handler_reason TEXT NOT NULL,
+    handler_reference TEXT NOT NULL DEFAULT '',
+    tiny INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (set_label, source_claim_id)
+);
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id TEXT PRIMARY KEY,
+    set_label TEXT NOT NULL,
+    concurrency INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    completed_at TEXT,
+    summary TEXT,
+    decision_accuracy REAL,
+    accuracy REAL,
+    mistake_cost REAL,
+    straight_through_rate REAL,
+    model_cost_per_claim REAL,
+    time_per_claim REAL,
+    whole_run_time REAL
+    ,average_grade REAL
+    ,grade_coverage REAL NOT NULL DEFAULT 0
+    ,judge_cost REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS evaluation_claims (
+    evaluation_id TEXT NOT NULL REFERENCES evaluations (evaluation_id),
+    copy_claim_id TEXT NOT NULL UNIQUE REFERENCES claims (claim_id),
+    source_claim_id TEXT NOT NULL,
+    agent_decision TEXT,
+    agent_payout REAL,
+    agent_reason TEXT,
+    agent_section TEXT,
+    grade REAL,
+    grade_letter TEXT,
+    same_grounds DOUBLE PRECISION,
+    same_section DOUBLE PRECISION,
+    judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'planned',
+    cost REAL NOT NULL DEFAULT 0,
+    duration_seconds REAL NOT NULL DEFAULT 0,
+    miss_classification TEXT,
+    PRIMARY KEY (evaluation_id, source_claim_id)
+);
+CREATE TABLE IF NOT EXISTS agent_configurations (
+    version INTEGER PRIMARY KEY,
+    instructions TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    proposed_by TEXT,
+    approved_by TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    is_current INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS recipe_versions (
+    version INTEGER PRIMARY KEY,
+    recipe TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    proposed_by TEXT,
+    approved_by TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    is_current INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS model_catalog (
+    model TEXT PRIMARY KEY,
+    reasoning_efforts TEXT NOT NULL,
+    input_price REAL NOT NULL,
+    output_price REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS platform_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings_audit (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    setting_key TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT NOT NULL,
+    handler_id TEXT,
+    changed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvement_rounds (
+    round_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    recipe_version INTEGER NOT NULL,
+    settings_snapshot TEXT NOT NULL,
+    current_version INTEGER NOT NULL,
+    tried_version INTEGER,
+    reason TEXT,
+    before_scores TEXT NOT NULL DEFAULT '{}',
+    after_scores TEXT NOT NULL DEFAULT '{}',
+    verdict TEXT,
+    verdict_reason TEXT,
+    cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    thread_id TEXT,
+    progress TEXT,
+    started_by TEXT
+);
+CREATE TABLE IF NOT EXISTS improvement_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    round_id TEXT NOT NULL REFERENCES improvement_rounds (round_id),
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    instructions TEXT,
+    recipe TEXT,
+    model TEXT,
+    reasoning_effort TEXT,
+    diff TEXT,
+    proposer_reason TEXT NOT NULL,
+    handler_id TEXT,
+    handler_reason TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
+CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
+"""
+
+POSTGRES_SCHEMA = """
+CREATE SCHEMA IF NOT EXISTS undercover;
+SET search_path TO undercover;
+CREATE TABLE IF NOT EXISTS claims (
+    claim_id TEXT PRIMARY KEY,
+    policy_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    claim_type TEXT NOT NULL,
+    submitted_on TEXT NOT NULL,
+    incident_date TEXT NOT NULL,
+    incident_location TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    story TEXT NOT NULL,
+    items TEXT NOT NULL,
+    amount_claimed DOUBLE PRECISION NOT NULL,
+    documents TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    decision TEXT,
+    payout DOUBLE PRECISION,
+    reason TEXT,
+    policy_section TEXT,
+    decided_at TEXT,
+    signed_off_by TEXT,
+    signed_off_at TEXT,
+    paid_amount DOUBLE PRECISION,
+    paid_at TEXT,
+    error_reason TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    thread_id TEXT,
+    sign_off_status TEXT,
+    sign_off_note TEXT,
+    sign_off_requested_at TEXT,
+    dispatch_status TEXT,
+    recovery_status TEXT,
+    last_checkpoint_at TEXT
+);
+CREATE TABLE IF NOT EXISTS reference (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+CREATE TABLE IF NOT EXISTS events (
+    event_id SERIAL PRIMARY KEY,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payments (
+    payment_id SERIAL PRIMARY KEY,
+    claim_id TEXT NOT NULL UNIQUE REFERENCES claims (claim_id),
+    amount DOUBLE PRECISION NOT NULL,
+    paid_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_runs (
+    run_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    claim_cap INTEGER NOT NULL,
+    summary TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_todos (
+    todo_id SERIAL PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES harness_runs (run_id),
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    status TEXT NOT NULL,
+    outcome TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (run_id, claim_id)
+);
+CREATE TABLE IF NOT EXISTS harness_activity (
+    activity_id SERIAL PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES harness_runs (run_id),
+    claim_id TEXT REFERENCES claims (claim_id),
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_harness (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    retry_disabled INTEGER NOT NULL DEFAULT 0,
+    failure_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+    usage_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    evaluation_id TEXT,
+    claim_id TEXT REFERENCES claims (claim_id),
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (usage_id)
+);
+CREATE TABLE IF NOT EXISTS claim_timing (
+    timing_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    evaluation_id TEXT,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    attempt INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    duration_seconds DOUBLE PRECISION NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    UNIQUE (timing_id)
+);
+CREATE TABLE IF NOT EXISTS evaluation_sets (
+    set_label TEXT NOT NULL,
+    source_claim_id TEXT NOT NULL,
+    source_claim TEXT,
+    handler_decision TEXT NOT NULL,
+    handler_payout DOUBLE PRECISION NOT NULL,
+    handler_reason TEXT NOT NULL,
+    handler_reference TEXT NOT NULL DEFAULT '',
+    tiny BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (set_label, source_claim_id)
+);
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id TEXT PRIMARY KEY,
+    set_label TEXT NOT NULL,
+    concurrency INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    completed_at TEXT,
+    summary TEXT,
+    decision_accuracy DOUBLE PRECISION,
+    accuracy DOUBLE PRECISION,
+    mistake_cost DOUBLE PRECISION,
+    straight_through_rate DOUBLE PRECISION,
+    model_cost_per_claim DOUBLE PRECISION,
+    time_per_claim DOUBLE PRECISION,
+    whole_run_time DOUBLE PRECISION
+    ,average_grade DOUBLE PRECISION
+    ,grade_coverage DOUBLE PRECISION NOT NULL DEFAULT 0
+    ,judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS evaluation_claims (
+    evaluation_id TEXT NOT NULL REFERENCES evaluations (evaluation_id),
+    copy_claim_id TEXT NOT NULL UNIQUE REFERENCES claims (claim_id),
+    source_claim_id TEXT NOT NULL,
+    agent_decision TEXT,
+    agent_payout DOUBLE PRECISION,
+    agent_reason TEXT,
+    agent_section TEXT,
+    grade DOUBLE PRECISION,
+    grade_letter TEXT,
+    same_grounds DOUBLE PRECISION,
+    same_section DOUBLE PRECISION,
+    judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'planned',
+    cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+    miss_classification TEXT,
+    PRIMARY KEY (evaluation_id, source_claim_id)
+);
+CREATE TABLE IF NOT EXISTS agent_configurations (
+    version INTEGER PRIMARY KEY,
+    instructions TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reasoning_effort TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    proposed_by TEXT,
+    approved_by TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    is_current BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS recipe_versions (
+    version INTEGER PRIMARY KEY,
+    recipe TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    proposed_by TEXT,
+    approved_by TEXT,
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    is_current BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS model_catalog (
+    model TEXT PRIMARY KEY,
+    reasoning_efforts TEXT NOT NULL,
+    input_price DOUBLE PRECISION NOT NULL,
+    output_price DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS platform_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings_audit (
+    audit_id SERIAL PRIMARY KEY,
+    setting_key TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT NOT NULL,
+    handler_id TEXT,
+    changed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS improvement_rounds (
+    round_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    recipe_version INTEGER NOT NULL,
+    settings_snapshot TEXT NOT NULL,
+    current_version INTEGER NOT NULL,
+    tried_version INTEGER,
+    reason TEXT,
+    before_scores TEXT NOT NULL DEFAULT '{}',
+    after_scores TEXT NOT NULL DEFAULT '{}',
+    verdict TEXT,
+    verdict_reason TEXT,
+    cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    thread_id TEXT,
+    progress TEXT,
+    started_by TEXT
+);
+CREATE TABLE IF NOT EXISTS improvement_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    round_id TEXT NOT NULL REFERENCES improvement_rounds (round_id),
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    change_summary TEXT NOT NULL,
+    instructions TEXT,
+    recipe TEXT,
+    model TEXT,
+    reasoning_effort TEXT,
+    diff TEXT,
+    proposer_reason TEXT NOT NULL,
+    handler_id TEXT,
+    handler_reason TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS error_reason TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS attempt_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS thread_id TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS sign_off_status TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS sign_off_note TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS sign_off_requested_at TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS dispatch_status TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS recovery_status TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS last_checkpoint_at TEXT;
+ALTER TABLE evaluation_sets ADD COLUMN IF NOT EXISTS source_claim TEXT;
+ALTER TABLE evaluation_sets ADD COLUMN IF NOT EXISTS
+    handler_reference TEXT NOT NULL DEFAULT '';
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS average_grade DOUBLE PRECISION;
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
+    grade_coverage DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
+    judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS agent_section TEXT;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS grade DOUBLE PRECISION;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS grade_letter TEXT;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS same_grounds DOUBLE PRECISION;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS same_section DOUBLE PRECISION;
+ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS
+    judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE harness_runs ADD COLUMN IF NOT EXISTS
+    configuration_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
+    configuration_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS round_id TEXT;
+ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
+    tiny INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS thread_id TEXT;
+ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS progress TEXT;
+ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS started_by TEXT;
+CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
+CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """
 
 
 class Database:
     """One SQLite connection guarded by a lock."""
 
-    def __init__(self, path: str) -> None:
-        self._connection = sqlite3.connect(
-            path, check_same_thread=False, isolation_level=None
-        )
-        self._connection.row_factory = sqlite3.Row
+    def __init__(self, path: str, durable: bool = False) -> None:
+        self.durable = durable
+        self._postgres = path.startswith(("postgres://", "postgresql://"))
+        if self._postgres:
+            connect = cast(Any, psycopg.connect)
+            self._connection: Any = connect(path, autocommit=True, row_factory=dict_row)
+            self._connection.execute(POSTGRES_SCHEMA)
+        else:
+            self._connection = sqlite3.connect(
+                path, check_same_thread=False, isolation_level=None
+            )
+            self._connection.row_factory = sqlite3.Row
         self._lock = threading.RLock()
-        self._connection.executescript(SCHEMA)
+        if not self._postgres:
+            self._connection.executescript(SCHEMA)
+            self._ensure_claim_columns()
+
+    def _ensure_claim_columns(self) -> None:
+        """Add columns introduced after a local database was first created."""
+        columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(claims)")
+        }
+        additions = {
+            "error_reason": "TEXT",
+            "attempt_count": "INTEGER NOT NULL DEFAULT 0",
+            "thread_id": "TEXT",
+            "sign_off_status": "TEXT",
+            "sign_off_note": "TEXT",
+            "sign_off_requested_at": "TEXT",
+            "dispatch_status": "TEXT",
+            "recovery_status": "TEXT",
+            "last_checkpoint_at": "TEXT",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                self._connection.execute(
+                    f"ALTER TABLE claims ADD COLUMN {name} {definition}"  # noqa: S608
+                )
+        evaluation_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(evaluations)")
+        }
+        evaluation_additions = {
+            "average_grade": "REAL",
+            "grade_coverage": "REAL NOT NULL DEFAULT 0",
+            "judge_cost": "REAL NOT NULL DEFAULT 0",
+            "configuration_version": "INTEGER NOT NULL DEFAULT 1",
+            "round_id": "TEXT",
+            "tiny": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for name, definition in evaluation_additions.items():
+            if name not in evaluation_columns:
+                self._connection.execute(
+                    f"ALTER TABLE evaluations ADD COLUMN {name} {definition}"  # noqa: S608
+                )
 
     def execute(self, sql: str, params: Sequence[object] = ()) -> int:
         """Run one statement and return the id of the last inserted row."""
         with self._lock:
-            return self._connection.execute(sql, params).lastrowid or 0
+            if not self._postgres:
+                return self._connection.execute(sql, params).lastrowid or 0
+            statement = self._postgres_sql(sql)
+            if statement.lstrip().upper().startswith("INSERT INTO events"):
+                statement += " RETURNING event_id"
+            elif statement.lstrip().upper().startswith("INSERT INTO harness_activity"):
+                statement += " RETURNING activity_id"
+            cursor = self._connection.execute(statement, params)
+            row = cursor.fetchone() if cursor.description else None
+            return int(next(iter(row.values()))) if row else 0
 
     def fetch_all(self, sql: str, params: Sequence[object] = ()) -> list[sqlite3.Row]:
         """Return every row a query produces."""
         with self._lock:
-            return self._connection.execute(sql, params).fetchall()
+            statement = self._postgres_sql(sql) if self._postgres else sql
+            return self._connection.execute(statement, params).fetchall()
 
     def fetch_one(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Row | None:
         """Return the first row a query produces, if any."""
         with self._lock:
-            return self._connection.execute(sql, params).fetchone()
+            statement = self._postgres_sql(sql) if self._postgres else sql
+            return self._connection.execute(statement, params).fetchone()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Run the statements inside as one atomic step."""
         with self._lock:
+            if self._postgres:
+                with self._connection.transaction():
+                    yield
+                return
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -90,3 +649,35 @@ class Database:
     def close(self) -> None:
         """Close the connection."""
         self._connection.close()
+
+    def delete_checkpoints(self, thread_ids: list[str]) -> None:
+        """Delete durable LangGraph state for the supplied claim threads."""
+        if not self._postgres or not thread_ids:
+            return
+        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+            qualified_name = f"undercover.{table}"
+            row = self._connection.execute(
+                "SELECT to_regclass(%s) AS table_name", (qualified_name,)
+            ).fetchone()
+            if row is not None and row["table_name"] is not None:
+                self._connection.execute(
+                    f"DELETE FROM {table} WHERE thread_id = ANY(%s)",  # noqa: S608
+                    (thread_ids,),
+                )
+
+    @staticmethod
+    def _postgres_sql(sql: str) -> str:
+        """Translate the small SQL dialect used by repositories to Postgres."""
+        ignore_insert = "INSERT OR IGNORE INTO" in sql.upper()
+        statement = sql.replace("?", "%s")
+        statement = statement.replace("INSERT OR IGNORE INTO", "INSERT INTO")
+        statement = statement.replace("INSERT OR REPLACE INTO", "INSERT INTO")
+        if "INSERT INTO reference" in statement and "ON CONFLICT" not in statement:
+            statement += " ON CONFLICT (kind, key) DO UPDATE SET data = EXCLUDED.data"
+        if "INSERT INTO claims" in statement and "ON CONFLICT" not in statement:
+            statement += " ON CONFLICT (claim_id) DO NOTHING"
+        if "INSERT INTO payments" in statement and "ON CONFLICT" not in statement:
+            statement += " ON CONFLICT (claim_id) DO NOTHING"
+        if ignore_insert and "ON CONFLICT" not in statement:
+            statement += " ON CONFLICT DO NOTHING"
+        return statement

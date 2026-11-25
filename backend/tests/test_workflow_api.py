@@ -114,6 +114,23 @@ def test_payment_works_after_sign_off(client: TestClient, db: Database) -> None:
     assert kinds == ["sign_off", "payment"]
 
 
+def test_sign_off_rejection_preserves_note_for_re_review(
+    client: TestClient, db: Database
+) -> None:
+    claim_with_amount(db, 1500)
+    approve(client, 1250)
+    rejected = client.post(
+        f"/api/claims/{CLAIM}/reject-sign-off",
+        json={"handler_id": HANDLER, "note": "Please review the hotel receipts."},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "waiting_for_sign_off"
+    assert rejected.json()["sign_off_status"] == "rejected"
+    assert rejected.json()["sign_off_note"] == "Please review the hotel receipts."
+    events = client.get(f"/api/claims/{CLAIM}").json()["events"]
+    assert events[-1]["kind"] == "sign_off_rejected"
+
+
 def test_exactly_the_limit_needs_no_sign_off(client: TestClient, db: Database) -> None:
     claim_with_amount(db, 1500)
     assert approve(client, 1000.00)["status"] == "decided"
@@ -177,10 +194,24 @@ def test_sign_off_is_only_for_claims_waiting_for_it(client: TestClient) -> None:
     assert response.status_code == 409
 
 
-def test_paying_twice_is_a_conflict(client: TestClient) -> None:
+def test_paying_twice_is_idempotent(client: TestClient) -> None:
     approve(client, 400)
     assert pay(client, 400).status_code == 200
-    assert pay(client, 400).status_code == 409
+    assert pay(client, 400).status_code == 200
+
+
+def test_payment_table_keeps_one_record_for_duplicate_requests(
+    client: TestClient, db: Database
+) -> None:
+    approve(client, 400)
+    assert pay(client, 400).status_code == 200
+    assert pay(client, 400).status_code == 200
+    payments = db.fetch_all(
+        "SELECT claim_id, amount FROM payments WHERE claim_id = ?", (CLAIM,)
+    )
+    assert [dict(payment) for payment in payments] == [
+        {"claim_id": CLAIM, "amount": 400.0}
+    ]
 
 
 def test_a_declined_or_referred_claim_cannot_be_paid(client: TestClient) -> None:
@@ -286,12 +317,16 @@ def test_events_are_logged_in_order(client: TestClient) -> None:
     assert [event["message"] for event in events] == ["step 0", "step 1", "step 2"]
 
 
-def test_concurrent_payments_pay_once(client: TestClient) -> None:
+def test_concurrent_payments_pay_once(client: TestClient, db: Database) -> None:
     approve(client, 400)
     with ThreadPoolExecutor(max_workers=8) as pool:
         codes = list(pool.map(lambda _: pay(client, 400).status_code, range(8)))
-    assert codes.count(200) == 1
-    assert codes.count(409) == 7
+    assert codes.count(200) == 8
+    payment_count = db.fetch_one(
+        "SELECT COUNT(*) AS count FROM payments WHERE claim_id = ?", (CLAIM,)
+    )
+    assert payment_count is not None
+    assert payment_count["count"] == 1
 
 
 def test_a_claim_waiting_for_sign_off_cannot_be_paid_a_smaller_amount(
@@ -302,3 +337,155 @@ def test_a_claim_waiting_for_sign_off_cannot_be_paid_a_smaller_amount(
     response = pay(client, 500)
     assert response.status_code == 409
     assert "waiting_for_sign_off" in response.json()["detail"]
+
+
+def test_reset_clears_decision_payment_and_related_claim_state(
+    client: TestClient, db: Database
+) -> None:
+    approve(client, 400)
+    assert pay(client, 400).status_code == 200
+    db.execute(
+        "INSERT INTO claim_harness "
+        "(claim_id, attempt_count, retry_disabled, failure_reason) "
+        "VALUES (?, ?, ?, ?)",
+        (CLAIM, 2, 1, "failed"),
+    )
+    db.execute(
+        "INSERT INTO model_usage "
+        "(usage_id, claim_id, model, reasoning_effort, input_tokens, "
+        "output_tokens, cost, started_at, completed_at, attempt) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("usage-1", CLAIM, "test-model", "low", 1, 1, 0, "start", "end", 1),
+    )
+    db.execute(
+        "INSERT INTO claim_timing "
+        "(timing_id, claim_id, attempt, status, duration_seconds, started_at, "
+        "completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("timing-1", CLAIM, 1, "done", 1.5, "start", "end"),
+    )
+
+    response = client.post(f"/api/claims/{CLAIM}/reset")
+
+    assert response.status_code == 200
+    claim = response.json()
+    assert claim["status"] == "waiting"
+    assert claim["decision"] is None
+    assert claim["payout"] is None
+    assert claim["paid_amount"] is None
+    assert claim["attempt_count"] == 0
+    assert claim["thread_id"] is None
+    assert claim["events"] == []
+    assert db.fetch_one("SELECT 1 FROM payments WHERE claim_id = ?", (CLAIM,)) is None
+    assert (
+        db.fetch_one("SELECT 1 FROM claim_harness WHERE claim_id = ?", (CLAIM,)) is None
+    )
+    assert (
+        db.fetch_one("SELECT 1 FROM model_usage WHERE claim_id = ?", (CLAIM,)) is None
+    )
+    assert (
+        db.fetch_one("SELECT 1 FROM claim_timing WHERE claim_id = ?", (CLAIM,)) is None
+    )
+
+
+def test_reset_returns_an_error_claim_to_waiting(client: TestClient) -> None:
+    assert client.post(f"/api/claims/{CLAIM}/start").status_code == 200
+    assert (
+        client.post(
+            f"/api/claims/{CLAIM}/error",
+            json={"reason": "Provider unavailable"},
+        ).status_code
+        == 200
+    )
+
+    response = client.post(f"/api/claims/{CLAIM}/reset")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "waiting"
+    assert response.json()["error_reason"] is None
+
+
+def test_reset_returns_an_in_progress_claim_to_waiting(
+    client: TestClient, db: Database
+) -> None:
+    response = client.post(f"/api/claims/{CLAIM}/start")
+    assert response.status_code == 200
+    db.execute(
+        "INSERT INTO claim_timing "
+        "(timing_id, claim_id, attempt, status, duration_seconds, started_at, "
+        "completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("timing-active", CLAIM, 1, "running", 1.5, "start", "end"),
+    )
+
+    response = client.post(f"/api/claims/{CLAIM}/reset")
+
+    assert response.status_code == 200
+    claim = response.json()
+    assert claim["status"] == "waiting"
+    assert claim["attempt_count"] == 0
+    assert claim["thread_id"] is None
+    assert claim["recovery_status"] is None
+    assert claim["events"] == []
+    assert (
+        db.fetch_one("SELECT 1 FROM claim_timing WHERE claim_id = ?", (CLAIM,)) is None
+    )
+
+
+def test_global_reset_returns_active_decided_and_error_claims_to_waiting(
+    client: TestClient,
+) -> None:
+    approve(client, 400)
+    second_claim = "CLM-1002"
+    assert client.post(f"/api/claims/{second_claim}/start").status_code == 200
+    assert (
+        client.post(
+            f"/api/claims/{second_claim}/error",
+            json={"reason": "Provider unavailable"},
+        ).status_code
+        == 200
+    )
+    active_claim = "CLM-1003"
+    assert client.post(f"/api/claims/{active_claim}/start").status_code == 200
+
+    response = client.post("/api/claims/reset", json={"claim_ids": []})
+
+    assert response.status_code == 200
+    assert response.json()["reset_claim_ids"] == [CLAIM, second_claim, active_claim]
+    assert client.get(f"/api/claims/{CLAIM}").json()["status"] == "waiting"
+    assert client.get(f"/api/claims/{active_claim}").json()["status"] == "waiting"
+    assert client.get(f"/api/claims/{second_claim}").json()["status"] == "waiting"
+
+
+def test_reset_rejects_claims_that_are_not_decided_or_live(
+    client: TestClient,
+) -> None:
+    response = client.post(f"/api/claims/{CLAIM}/reset")
+
+    assert response.status_code == 409
+    assert "not active, decided or errored" in response.json()["detail"]
+
+
+def test_reset_rejects_evaluation_copies(client: TestClient, db: Database) -> None:
+    db.execute(
+        "INSERT INTO evaluations "
+        "(evaluation_id, set_label, concurrency, model, reasoning_effort, "
+        "status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("EVAL-1", "evaluation", 1, "test-model", "low", "planned", "created"),
+    )
+    db.execute(
+        "INSERT INTO evaluation_claims "
+        "(evaluation_id, copy_claim_id, source_claim_id) VALUES (?, ?, ?)",
+        ("EVAL-1", "CLM-1002", CLAIM),
+    )
+    assert client.post("/api/claims/CLM-1002/start").status_code == 200
+    assert (
+        client.post(
+            "/api/claims/CLM-1002/decision",
+            json=decision("decline", 0),
+        ).status_code
+        == 200
+    )
+
+    response = client.post("/api/claims/CLM-1002/reset")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Evaluation claims cannot be reset"

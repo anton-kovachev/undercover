@@ -4,8 +4,13 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from backend.auth import AuthenticatedHandler, get_current_handler
 from backend.claims import ClaimRepository, EventRepository
+from backend.configuration import ConfigurationRepository
 from backend.database import Database
+from backend.evaluations import EvaluationRepository
+from backend.harness import HarnessRepository
+from backend.improvement import ImprovementRepository
 from backend.reference import (
     CompanyRepository,
     CustomerRepository,
@@ -13,6 +18,7 @@ from backend.reference import (
     PolicyRepository,
     ReferenceStore,
 )
+from backend.usage import UsageRepository
 from backend.workflow import ClaimWorkflow
 
 
@@ -71,6 +77,19 @@ def get_company(store: StoreDep) -> CompanyRepository:
 PoliciesDep = Annotated[PolicyRepository, Depends(get_policies)]
 CustomersDep = Annotated[CustomerRepository, Depends(get_customers)]
 HandlersDep = Annotated[HandlerRepository, Depends(get_handlers)]
+
+
+def get_authenticated_handler(
+    request: Request,
+    handlers: HandlersDep,
+) -> AuthenticatedHandler | None:
+    """Resolve the current handler from the dashboard access token."""
+    return get_current_handler(request, handlers)
+
+
+CurrentHandlerDep = Annotated[
+    AuthenticatedHandler | None, Depends(get_authenticated_handler)
+]
 CompanyDep = Annotated[CompanyRepository, Depends(get_company)]
 
 
@@ -86,3 +105,45 @@ def get_workflow(
 
 
 WorkflowDep = Annotated[ClaimWorkflow, Depends(get_workflow)]
+
+
+def get_harness(db: DatabaseDep, claims: ClaimsDep) -> HarnessRepository:
+    """Return the harness repository."""
+    return HarnessRepository(db, claims)
+
+
+HarnessDep = Annotated[HarnessRepository, Depends(get_harness)]
+
+
+def get_usage(db: DatabaseDep) -> UsageRepository:
+    """Return the usage repository."""
+    return UsageRepository(db)
+
+
+UsageDep = Annotated[UsageRepository, Depends(get_usage)]
+
+
+def get_evaluations(db: DatabaseDep) -> EvaluationRepository:
+    """Return the evaluation repository."""
+    return EvaluationRepository(db)
+
+
+EvaluationsDep = Annotated[EvaluationRepository, Depends(get_evaluations)]
+
+
+def get_configuration(db: DatabaseDep) -> ConfigurationRepository:
+    """Return configuration and settings storage."""
+    return ConfigurationRepository(db)
+
+
+ConfigurationDep = Annotated[ConfigurationRepository, Depends(get_configuration)]
+
+
+def get_improvement(
+    db: DatabaseDep, configuration: ConfigurationDep
+) -> ImprovementRepository:
+    """Return durable improvement-round storage."""
+    return ImprovementRepository(db, configuration)
+
+
+ImprovementDep = Annotated[ImprovementRepository, Depends(get_improvement)]

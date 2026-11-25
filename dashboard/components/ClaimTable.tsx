@@ -30,7 +30,10 @@ export function ClaimTable({ claims }: Readonly<{ claims: ClaimSummary[] }>) {
             <td>{claim.submitted_on}</td>
             <td className="number">{formatMoney(claim.amount_claimed)}</td>
             <td>
-              <StatusBadge status={claim.status} />
+              <StatusBadge
+                status={claim.status}
+                errorReason={claim.error_reason}
+              />
             </td>
             <td>
               {claim.decision ? decisionLabel(claim.decision) : "None yet"}

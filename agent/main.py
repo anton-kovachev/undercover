@@ -2,6 +2,8 @@
 
 import os
 import time
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -17,8 +19,9 @@ from pydantic import SecretStr
 from agent.api import BackendApi, BackendError, backend_client
 from agent.middleware import MODEL_CALL_LIMIT, TOOL_RETRIES, build_middleware, clip
 from agent.tools import build_tools
+from agent.tracing import start_trace
 
-load_dotenv(override=True)
+load_dotenv()
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-6-luna"
@@ -29,15 +32,29 @@ NO_DECISION_REASON = "The agent could not reach a decision."
 NO_DECISION_SECTION = "None"
 
 
-def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
+def model(configured_model: str = DEFAULT_MODEL, effort: str = "low") -> ChatOpenAI:
+    """Return MODEL_NAME if set, else the configured model at its effort."""
     name = os.getenv("MODEL_NAME")
     return ChatOpenAI(
-        model=name or DEFAULT_MODEL,
+        model=name or configured_model,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "low",
+        reasoning_effort=None if name else effort,
     )
+
+
+def model_for(configuration: dict[str, Any]) -> ChatOpenAI:
+    """Build the model a configuration version asks for."""
+    return model(str(configuration["model"]), str(configuration["reasoning_effort"]))
+
+
+def current_model() -> ChatOpenAI:
+    """Build the model of the configuration version that is current now."""
+    client = backend_client()
+    try:
+        return model_for(BackendApi(client).get_run_configuration())
+    finally:
+        client.close()
 
 
 def agent_runtime() -> str:
@@ -64,51 +81,112 @@ def refer_undecided(api: BackendApi, claim_id: str) -> None:
         )
 
 
-def run(
+def run(  # noqa: PLR0913, PLR0917
     claim_id: str,
     thread_id: str,
     llm: BaseChatModel | None = None,
     client: httpx.Client | None = None,
     retry_delay: float = 1.0,
+    run_id: str | None = None,
+    evaluation_id: str | None = None,  # noqa: PLR0913
 ) -> str:
     """Run the agent on one claim and return its final reply."""
     http = client or backend_client()
     try:
-        return run_with_api(BackendApi(http), claim_id, thread_id, llm, retry_delay)
+        return run_with_api(
+            BackendApi(http),
+            claim_id,
+            thread_id,
+            llm,
+            retry_delay,
+            run_id,
+            evaluation_id,
+        )
     finally:
         if client is None:
             http.close()
 
 
-def run_with_api(
+def run_with_api(  # noqa: PLR0913, PLR0917
     api: BackendApi,
     claim_id: str,
     thread_id: str,
     llm: BaseChatModel | None,
     retry_delay: float,
+    run_id: str | None = None,
+    evaluation_id: str | None = None,  # noqa: PLR0913
 ) -> str:
     """Start the claim, run the agent over it and make sure it ends with a decision."""
-    api.start_claim(claim_id)
+    claim = api.get_claim(claim_id)
+    effective_thread_id = thread_id
+    if claim["status"] == "waiting":
+        started = api.start_claim(claim_id)
+        effective_thread_id = str(started["thread_id"])
+    elif claim["status"] == "error":
+        raise RuntimeError("Errored claims must be retried through the backend.")
+    started = datetime.now(UTC)
+    trace = start_trace(claim_id, effective_thread_id, run_id, evaluation_id)
+    trace.event(
+        "claim_started",
+        {
+            "claim_id": claim_id,
+            "thread_id": effective_thread_id,
+            "run_id": run_id,
+            "evaluation_id": evaluation_id,
+        },
+    )
     try:
         if agent_runtime() == OLLAMA_RUNTIME:
             result = run_with_ollama(api, claim_id, retry_delay)
         else:
             result = run_with_langchain(
-                api, claim_id, thread_id, llm or model(), retry_delay
+                api,
+                claim_id,
+                effective_thread_id,
+                llm or model(),
+                retry_delay,
+                run_id,
+                evaluation_id,
             )
+        if not result.strip() and api.get_claim(claim_id)["decision"] is None:
+            raise RuntimeError("The model returned an empty reply.")
         refer_undecided(api, claim_id)
+        trace.event("claim_completed", {"reply": result})
     except Exception as error:
-        api.record_event(claim_id, "error", f"The agent failed: {error}")
+        trace.event("claim_failed", {"error": str(error)})
+        description = (
+            f"The agent failed while processing claim {claim_id}: "
+            f"{type(error).__name__}: {error}"
+        )
+        api.mark_claim_error(claim_id, description)
         raise
+    finally:
+        completed = datetime.now(UTC)
+        api.record_timing(
+            {
+                "timing_id": str(uuid.uuid4()),
+                "claim_id": claim_id,
+                "run_id": run_id,
+                "evaluation_id": evaluation_id,
+                "attempt": int(api.get_claim(claim_id).get("attempt_count", 1)),
+                "status": api.get_claim(claim_id)["status"],
+                "duration_seconds": (completed - started).total_seconds(),
+                "started_at": started.isoformat(),
+                "completed_at": completed.isoformat(),
+            }
+        )
+        trace.close()
     return result
 
 
-def run_with_langchain(
+def run_with_langchain(  # noqa: PLR0913, PLR0917
     api: BackendApi,
     claim_id: str,
     thread_id: str,
     llm: BaseChatModel,
     retry_delay: float,
+    run_id: str | None = None,
+    evaluation_id: str | None = None,  # noqa: PLR0913
 ) -> str:
     """Run the LangChain agent over a claim."""
     agent = create_agent(
@@ -124,6 +202,26 @@ def run_with_langchain(
         {"messages": [{"role": "user", "content": f"Decide claim {claim_id}."}]},
         config={"configurable": {"thread_id": thread_id}},
     )
+    for index, message in enumerate(result["messages"]):
+        usage = getattr(message, "usage_metadata", None) or {}
+        if not usage:
+            continue
+        api.record_model_usage(
+            {
+                "usage_id": f"{thread_id}:{index}",
+                "claim_id": claim_id,
+                "run_id": run_id,
+                "evaluation_id": evaluation_id,
+                "model": getattr(llm, "model_name", DEFAULT_MODEL),
+                "reasoning_effort": os.getenv("MODEL_NAME") and "none" or "low",
+                "input_tokens": int(usage.get("input_tokens", 0)),
+                "output_tokens": int(usage.get("output_tokens", 0)),
+                "cost": float(usage.get("cost", 0) or 0),
+                "started_at": datetime.now(UTC).isoformat(),
+                "completed_at": datetime.now(UTC).isoformat(),
+                "attempt": 1,
+            }
+        )
     return result["messages"][-1].text
 
 

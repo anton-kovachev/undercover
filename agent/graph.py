@@ -1,0 +1,310 @@
+"""The durable LangGraph claim worker."""
+
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
+
+import psycopg
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
+from psycopg.rows import dict_row
+
+from agent.api import BackendApi
+from agent.tools import build_durable_tools
+
+MODEL_CALL_LIMIT = 30
+_memory_saver = MemorySaver()
+_postgres_savers: dict[str, PostgresSaver] = {}
+
+
+class DispatchControlError(Exception):
+    """Signal that a queue run was paused or cancelled."""
+
+    def __init__(self, status: Literal["paused", "cancelled"]) -> None:
+        super().__init__(f"Queue run {status}.")
+        self.status = status
+
+
+class ClaimState(TypedDict):
+    """State persisted for one claim thread."""
+
+    claim_id: str
+    messages: NotRequired[Annotated[list[AnyMessage], add_messages]]
+    model_calls: NotRequired[int]
+    approved_by: NotRequired[str | None]
+    rejection_note: NotRequired[str | None]
+    final_reply: NotRequired[str]
+
+
+def _checkpointer() -> Any:
+    """Return a Postgres checkpointer when Supabase is configured."""
+    if os.getenv("DURABLE_CHECKPOINTER") == "memory":
+        return _memory_saver
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError(
+            "DATABASE_URL is required for the durable claim graph. "
+            "Set DURABLE_CHECKPOINTER=memory only in isolated tests."
+        )
+    connect = cast(Any, psycopg.connect)
+    if database_url in _postgres_savers:
+        return _postgres_savers[database_url]
+    connection = connect(
+        database_url,
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=dict_row,
+        options="-c search_path=undercover",
+    )
+    connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
+    connection.execute("SET search_path TO undercover")
+    saver = PostgresSaver(connection)
+    saver.setup()
+    _postgres_savers[database_url] = saver
+    return saver
+
+
+def _effort(llm: BaseChatModel) -> str:
+    """Name the reasoning effort the model ran at."""
+    if os.getenv("MODEL_NAME"):
+        return "default"
+    return str(getattr(llm, "reasoning_effort", None) or "none")
+
+
+def _cost(response: object) -> float:
+    """Read the reply's cost as reported by the provider, where there is one."""
+    usage = getattr(response, "usage_metadata", None) or {}
+    token_usage = (getattr(response, "response_metadata", None) or {}).get(
+        "token_usage", {}
+    )
+    return float(usage.get("cost") or token_usage.get("cost") or 0)
+
+
+def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
+    api: BackendApi,
+    llm: BaseChatModel,
+    thread_id: str | None = None,
+    run_id: str | None = None,
+    evaluation_id: str | None = None,
+    control: Callable[[], None] | None = None,
+) -> Any:
+    """Build a durable claim graph for one backend client."""
+    tools = build_durable_tools(api)
+    model_with_tools = llm.bind_tools(tools)
+
+    def agent(state: ClaimState) -> dict[str, object]:
+        """Call the model with the conversation saved so far."""
+        if control is not None:
+            control()
+        if state.get("model_calls", 0) >= MODEL_CALL_LIMIT:
+            return {
+                "final_reply": "The agent stopped after reaching its model call limit."
+            }
+        instructions = api.get_instructions()
+        rejection = state.get("rejection_note")
+        if rejection:
+            instructions = f"{instructions}\nHandler feedback: {rejection}"
+        response = model_with_tools.invoke(
+            [
+                SystemMessage(content=instructions),
+                *state.get("messages", []),
+                HumanMessage(content=f"Decide claim {state['claim_id']}."),
+            ]
+        )
+        usage = getattr(response, "usage_metadata", None) or {}
+        if usage:
+            now = datetime.now(UTC).isoformat()
+            api.record_model_usage(
+                {
+                    "usage_id": f"{thread_id}:{state.get('model_calls', 0)}",
+                    "claim_id": state["claim_id"],
+                    "run_id": run_id,
+                    "evaluation_id": evaluation_id,
+                    "model": getattr(llm, "model_name", "configured-model"),
+                    "reasoning_effort": _effort(llm),
+                    "input_tokens": int(usage.get("input_tokens", 0)),
+                    "output_tokens": int(usage.get("output_tokens", 0)),
+                    "cost": _cost(response),
+                    "started_at": now,
+                    "completed_at": now,
+                    "attempt": 1,
+                }
+            )
+        return {
+            "messages": [response],
+            "model_calls": state.get("model_calls", 0) + 1,
+        }
+
+    def after_agent(state: ClaimState) -> Literal["tools", "approval", "pay", "done"]:
+        """Choose tools, approval, payment or completion."""
+        if control is not None:
+            control()
+        messages = state.get("messages", [])
+        if messages and getattr(messages[-1], "tool_calls", None):
+            return "tools"
+        claim = api.get_claim(state["claim_id"])
+        if claim["status"] == "waiting_for_sign_off":
+            return "approval"
+        if claim["decision"] == "approve":
+            return "pay"
+        return "done"
+
+    def after_tools(state: ClaimState) -> Literal["agent", "approval", "pay", "done"]:
+        """Route after a backend tool has changed or read the claim."""
+        if control is not None:
+            control()
+        claim = api.get_claim(state["claim_id"])
+        if claim["status"] == "waiting_for_sign_off":
+            return "approval"
+        if claim["decision"] == "approve":
+            return "pay"
+        if claim["decision"] in {"decline", "refer"}:
+            return "done"
+        return "agent"
+
+    def approval(state: ClaimState) -> dict[str, object]:
+        """Pause until a handler approves or rejects the proposed payout."""
+        if control is not None:
+            control()
+        claim = api.get_claim(state["claim_id"])
+        answer = interrupt(
+            {
+                "claim_id": state["claim_id"],
+                "payout": claim["payout"],
+                "rationale": claim["reason"],
+            }
+        )
+        if answer.get("status") == "approved":
+            return {"approved_by": answer["handler"], "rejection_note": None}
+        return {
+            "approved_by": None,
+            "rejection_note": answer.get(
+                "rejection_note", "The handler rejected the proposed payout."
+            ),
+        }
+
+    def after_approval(state: ClaimState) -> Literal["pay", "agent"]:
+        """Resume payment or send handler feedback back to the model."""
+        return "pay" if state.get("approved_by") else "agent"
+
+    def pay(state: ClaimState) -> dict[str, str]:
+        """Pay the approved claim through the backend idempotency boundary."""
+        if control is not None:
+            control()
+        claim = api.get_claim(state["claim_id"])
+        if claim["decision"] == "approve" and claim["payout"] is not None:
+            api.pay_claim(state["claim_id"], float(claim["payout"]))
+        return {"final_reply": "The claim was approved and paid."}
+
+    def done(state: ClaimState) -> dict[str, str]:
+        """Return the model's final response."""
+        messages = state.get("messages", [])
+        text = getattr(messages[-1], "text", "") if messages else ""
+        return {"final_reply": text or "The claim decision was recorded."}
+
+    builder = StateGraph(ClaimState)
+    builder.add_node("agent", agent)
+    builder.add_node("tools", ToolNode(tools))
+    builder.add_node("approval", approval)
+    builder.add_node("pay", pay)
+    builder.add_node("done", done)
+    builder.add_edge(START, "agent")
+    builder.add_conditional_edges(
+        "agent",
+        after_agent,
+        {"tools": "tools", "approval": "approval", "pay": "pay", "done": "done"},
+    )
+    builder.add_conditional_edges(
+        "tools",
+        after_tools,
+        {"agent": "agent", "approval": "approval", "pay": "pay", "done": "done"},
+    )
+    builder.add_conditional_edges(
+        "approval",
+        after_approval,
+        {"pay": "pay", "agent": "agent"},
+    )
+    builder.add_edge("pay", END)
+    builder.add_edge("done", END)
+    return builder.compile(checkpointer=_checkpointer())
+
+
+def run_durable(  # noqa: PLR0913, PLR0917
+    api: BackendApi,
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel,
+    resume: dict[str, object] | None = None,
+    run_id: str | None = None,
+    evaluation_id: str | None = None,
+    control: Callable[[], None] | None = None,
+) -> str:
+    """Run or resume one durable claim thread."""
+    graph = build_graph(api, llm, thread_id, run_id, evaluation_id, control)
+    config = {"configurable": {"thread_id": thread_id}}
+    checkpoint = graph.get_state(config)
+    started = datetime.now(UTC)
+    segment = (
+        f"{thread_id}:{checkpoint.values.get('model_calls', 0)}:{resume is not None}"
+    )
+    try:
+        if resume is not None:
+            result = graph.invoke(
+                Command(resume=resume),
+                config,
+                durability="sync",
+            )
+        elif checkpoint.values and checkpoint.next:
+            api.record_recovery(
+                claim_id,
+                "resuming",
+                datetime.now(UTC).isoformat(timespec="seconds"),
+            )
+            api.record_event(
+                claim_id,
+                "recovery",
+                f"Resuming durable claim thread {thread_id} from checkpoint",
+            )
+            result = graph.invoke(None, config, durability="sync")
+        else:
+            result = graph.invoke(
+                {"claim_id": claim_id, "messages": [], "model_calls": 0},
+                config,
+                durability="sync",
+            )
+    finally:
+        completed = datetime.now(UTC)
+        claim = api.get_claim(claim_id)
+        api.record_timing(
+            {
+                "timing_id": segment,
+                "claim_id": claim_id,
+                "run_id": run_id,
+                "evaluation_id": evaluation_id,
+                "attempt": int(claim.get("attempt_count", 1)),
+                "status": claim["status"],
+                "duration_seconds": (completed - started).total_seconds(),
+                "started_at": started.isoformat(),
+                "completed_at": completed.isoformat(),
+            }
+        )
+    if "__interrupt__" in result:
+        api.record_recovery(
+            claim_id,
+            "waiting_for_sign_off",
+            datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        return "Waiting for handler sign-off."
+    api.record_recovery(
+        claim_id,
+        "completed",
+        datetime.now(UTC).isoformat(timespec="seconds"),
+    )
+    return str(result.get("final_reply", "The claim run completed."))

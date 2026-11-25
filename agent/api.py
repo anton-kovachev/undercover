@@ -2,6 +2,7 @@
 
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -9,6 +10,7 @@ DEFAULT_BACKEND_URL = "http://localhost:8000"
 REQUEST_TIMEOUT_SECONDS = 30
 CLIENT_ERROR = 400
 SERVER_ERROR = 500
+NOT_FOUND = 404
 
 JsonObject = dict[str, Any]
 
@@ -33,8 +35,9 @@ def backend_client() -> httpx.Client:
 class BackendApi:
     """Typed calls to the backend's API."""
 
-    def __init__(self, client: httpx.Client) -> None:
+    def __init__(self, client: httpx.Client, version: int | None = None) -> None:
         self._client = client
+        self.version = version
 
     def list_claims(self) -> list[JsonObject]:
         """List the claims queue."""
@@ -56,17 +59,165 @@ class BackendApi:
         """Return the policy wording text."""
         return self._request("GET", "/api/policy-wording")["text"]
 
+    def search_knowledge(self, query: str) -> list[JsonObject]:
+        """Find relevant manual or policy wording sections."""
+        return self._request("GET", f"/api/knowledge/search?query={quote(query)}")
+
+    def get_knowledge_section(self, source: str, section_id: str) -> JsonObject:
+        """Read one named manual or policy wording section."""
+        return self._request("GET", f"/api/knowledge/{source}/{section_id}")
+
+    def get_run_configuration(self, version: int | None = None) -> JsonObject:
+        """Return the instructions, model and effort of a version, or the current."""
+        chosen = version if version is not None else self.version
+        path = "current" if chosen is None else str(chosen)
+        return self._request("GET", f"/api/configuration/{path}/run")
+
     def get_instructions(self) -> str:
-        """Return the agent's instructions."""
-        return self._request("GET", "/api/instructions")["text"]
+        """Return the instructions of the version this run uses."""
+        return self.get_run_configuration()["instructions"]
 
     def get_approval_limit(self) -> float:
         """Return the payout above which a handler must sign off."""
         return self._request("GET", "/api/approval-limit")["limit"]
 
+    def calculate_payout(
+        self,
+        policy_id: str,
+        benefit: str,
+        lines: list[JsonObject],
+        paid_by_others: float = 0,
+    ) -> JsonObject:
+        """Calculate a claim payout using the backend rules."""
+        return self._request(
+            "POST",
+            "/api/payout",
+            {
+                "policy_id": policy_id,
+                "benefit": benefit,
+                "lines": lines,
+                "paid_by_others": paid_by_others,
+            },
+        )
+
+    def start_queue_run(self, claim_cap: int) -> JsonObject:
+        """Create a capped persistent queue run."""
+        return self._request("POST", "/api/runs", {"claim_cap": claim_cap})
+
+    def get_current_queue_run(self) -> JsonObject | None:
+        """Return the newest queue run, or none when no run exists."""
+        try:
+            return self._request("GET", "/api/runs/current")
+        except BackendError as error:
+            if error.status_code == NOT_FOUND:
+                return None
+            raise
+
+    def list_available_claims(self) -> list[JsonObject]:
+        """List claims eligible for a dispatch."""
+        return self._request("GET", "/api/claims/available")
+
+    def get_queue_run(self, run_id: str) -> JsonObject:
+        """Return one persisted dispatch run."""
+        return self._request("GET", f"/api/runs/{run_id}")
+
+    def pause_queue_run(self, run_id: str) -> JsonObject:
+        """Pause one persisted dispatch run."""
+        return self._request("POST", f"/api/runs/{run_id}/pause")
+
+    def resume_queue_run(self, run_id: str, concurrency: int) -> JsonObject:
+        """Resume one paused dispatch run."""
+        return self._request(
+            "POST",
+            f"/api/runs/{run_id}/resume",
+            {"concurrency": concurrency},
+        )
+
+    def cancel_queue_run(self, run_id: str) -> JsonObject:
+        """Cancel one persisted dispatch run."""
+        return self._request("POST", f"/api/runs/{run_id}/cancel")
+
+    def start_run_claim(self, run_id: str, claim_id: str) -> None:
+        """Mark one planned claim as in progress."""
+        self._request("POST", f"/api/runs/{run_id}/claims/{claim_id}/start", {})
+
+    def complete_run_claim(self, run_id: str, claim_id: str, summary: str) -> None:
+        """Mark one claim in a queue run as done."""
+        self._request(
+            "POST",
+            f"/api/runs/{run_id}/claims/{claim_id}/complete",
+            {"summary": summary},
+        )
+
+    def retry_run_claim(self, run_id: str, claim_id: str, reason: str) -> None:
+        """Schedule one failed queue-run claim for retry."""
+        self._request(
+            "POST",
+            f"/api/runs/{run_id}/claims/{claim_id}/retry",
+            {"reason": reason},
+        )
+
+    def complete_queue_run(self, run_id: str, summary: str) -> None:
+        """Finish a queue run with a handler-facing summary."""
+        self._request("POST", f"/api/runs/{run_id}/complete", {"summary": summary})
+
+    def create_evaluation(
+        self, set_label: str, concurrency: int, tiny: bool
+    ) -> JsonObject:
+        """Create isolated evaluation copies."""
+        return self._request(
+            "POST",
+            "/api/evaluations",
+            {"set_label": set_label, "concurrency": concurrency, "tiny": tiny},
+        )
+
+    def start_evaluation(self, evaluation_id: str) -> JsonObject:
+        """Mark an evaluation as running."""
+        return self._request("POST", f"/api/evaluations/{evaluation_id}/start", {})
+
+    def get_evaluation(self, evaluation_id: str) -> JsonObject:
+        """Read an evaluation and its copies."""
+        return self._request("GET", f"/api/evaluations/{evaluation_id}")
+
+    def record_evaluation_result(
+        self, evaluation_id: str, copy_claim_id: str, result: JsonObject
+    ) -> None:
+        """Persist one isolated claim result."""
+        self._request(
+            "POST",
+            f"/api/evaluations/{evaluation_id}/claims/{copy_claim_id}/result",
+            result,
+        )
+
+    def stop_evaluation(self, evaluation_id: str, reason: str) -> JsonObject:
+        """Mark an evaluation stopped before it finished."""
+        return self._request(
+            "POST", f"/api/evaluations/{evaluation_id}/stop", {"reason": reason}
+        )
+
+    def complete_evaluation(self, evaluation_id: str) -> JsonObject:
+        """Calculate and persist scoreboard metrics."""
+        return self._request("POST", f"/api/evaluations/{evaluation_id}/complete", {})
+
     def start_claim(self, claim_id: str) -> JsonObject:
         """Mark a claim in progress."""
         return self._request("POST", f"/api/claims/{claim_id}/start")
+
+    def mark_claim_error(self, claim_id: str, reason: str) -> JsonObject:
+        """Record a model or inference-provider failure."""
+        return self._request(
+            "POST", f"/api/claims/{claim_id}/error", {"reason": reason}
+        )
+
+    def record_recovery(
+        self, claim_id: str, status: str, checkpoint_at: str
+    ) -> JsonObject:
+        """Record the latest durable graph checkpoint state."""
+        return self._request(
+            "POST",
+            f"/api/claims/{claim_id}/recovery",
+            {"status": status, "checkpoint_at": checkpoint_at},
+        )
 
     def record_decision(
         self,
@@ -89,6 +240,14 @@ class BackendApi:
         """Log one step on a claim."""
         body = {"kind": kind, "message": message}
         return self._request("POST", f"/api/claims/{claim_id}/events", body)
+
+    def record_model_usage(self, usage: JsonObject) -> None:
+        """Record one model reply's usage metadata."""
+        self._request("POST", "/api/usage/model", usage)
+
+    def record_timing(self, timing: JsonObject) -> None:
+        """Record one active claim-processing segment."""
+        self._request("POST", "/api/usage/timing", timing)
 
     def pay_claim(self, claim_id: str, amount: float) -> JsonObject:
         """Pay a claim."""

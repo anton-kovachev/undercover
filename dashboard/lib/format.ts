@@ -14,6 +14,7 @@ export const STATUS_ORDER: ClaimStatus[] = [
   "in_progress",
   "waiting_for_sign_off",
   "decided",
+  "error",
 ];
 
 const STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -21,6 +22,7 @@ const STATUS_LABELS: Record<ClaimStatus, string> = {
   in_progress: "In progress",
   waiting_for_sign_off: "Waiting for sign-off",
   decided: "Decided",
+  error: "Error",
 };
 
 export function statusLabel(status: ClaimStatus): string {
@@ -40,4 +42,18 @@ export function decisionLabel(decision: Decision): string {
 export function formatClaimType(type: string): string {
   const text = type.replaceAll("_", " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const POLICY_WORDING_CATEGORIES: Record<string, string> = {
+  trip_cancellation: "Cancellation and Interruption",
+  trip_interruption: "Cancellation and Interruption",
+  trip_delay: "Trip Delay",
+  baggage_delay: "Baggage Delay",
+  baggage: "Baggage",
+  passport: "Passport",
+  emergency_medical: "Emergency Medical",
+};
+
+export function policyWordingCategory(claimType: string): string {
+  return POLICY_WORDING_CATEGORIES[claimType] ?? formatClaimType(claimType);
 }

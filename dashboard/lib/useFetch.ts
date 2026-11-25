@@ -9,10 +9,11 @@ export interface FetchState<T> {
 }
 
 const POLL_MS = 1500;
+const NEVER_POLL = () => false;
 
 export function useFetch<T>(
   load: () => Promise<T>,
-  keepPolling: (data: T) => boolean = () => false,
+  keepPolling: (data: T) => boolean = NEVER_POLL,
 ): FetchState<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -31,6 +31,15 @@ def clip(text: str) -> str:
     )
 
 
+def reasoning(message: AIMessage) -> str | None:
+    """Return provider-supplied reasoning when the message includes it."""
+    value = message.additional_kwargs.get("reasoning")
+    if isinstance(value, str) and value:
+        return value
+    metadata = message.response_metadata.get("reasoning")
+    return metadata if isinstance(metadata, str) and metadata else None
+
+
 class StepLoggingMiddleware(AgentMiddleware):
     """Records each model message and tool call as an event on the claim."""
 
@@ -44,6 +53,10 @@ class StepLoggingMiddleware(AgentMiddleware):
         message = state["messages"][-1]
         if isinstance(message, AIMessage) and message.text:
             self._api.record_event(self._claim_id, "agent_message", clip(message.text))
+        if isinstance(message, AIMessage):
+            trace = reasoning(message)
+            if trace is not None:
+                self._api.record_event(self._claim_id, "agent_reasoning", clip(trace))
 
     def wrap_tool_call(
         self, request: ToolCallRequest, handler: ToolHandler

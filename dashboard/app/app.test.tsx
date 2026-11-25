@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import ClaimPage from "./claims/[id]/page";
 import InstructionsPage from "./instructions/page";
 import RootLayout, { metadata } from "./layout";
 import Home from "./page";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 
 it("wraps pages in an English document with navigation", () => {
   const html: string = renderToStaticMarkup(
@@ -11,7 +13,8 @@ it("wraps pages in an English document with navigation", () => {
       <p>Hello</p>
     </RootLayout>,
   );
-  expect(html).toContain('<html lang="en">');
+  expect(html).toContain('<html lang="en"');
+  expect(html).toContain('aria-current="page"');
   expect(html).toContain("<p>Hello</p>");
   expect(html).toContain("Agent instructions");
   expect(metadata.title).toBe("UnderCover");

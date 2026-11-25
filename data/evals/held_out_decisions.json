@@ -18,6 +18,36 @@
         "amount": 0.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Hotel in Hong Kong, one night, two travelers",
+        "claimed_amount": 310.0,
+        "approved_amount": 310.0,
+        "outcome": "covered",
+        "reason": "The receipted hotel cost arose from a typhoon cancellation and a 26-hour delay, exceeding First's 3-hour waiting period. Section 3 covers reasonable accommodation."
+      },
+      {
+        "description": "Meals during the delay, two travelers",
+        "claimed_amount": 120.0,
+        "approved_amount": 120.0,
+        "outcome": "covered",
+        "reason": "The receipted meals are reasonable extra costs during the covered weather delay under section 3."
+      },
+      {
+        "description": "Rebooking fee",
+        "claimed_amount": 150.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The carrier confirms the rebooking fee after the weather cancellation; section 3 covers rebooking costs."
+      },
+      {
+        "description": "Forfeited wager with members of my club",
+        "claimed_amount": 2000.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The wager is a consequential loss arising indirectly from the delay, excluded by section 9."
+      }
+    ],
     "tests": "Payout arithmetic: one line of the claim is excluded and the rest is paid",
     "difficulty": "routine",
     "failure_class": "",
@@ -35,6 +65,29 @@
     "reason": "The bag was on the back seat of the car. Belongings in a vehicle are unattended unless locked in the trunk or the glove compartment and out of sight, so the loss is not covered, even though the car was locked and the bag was under a jacket.",
     "reference": "Policy wording, section 5",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Laptop",
+        "claimed_amount": 1350.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The laptop was in a bag on the car's back seat, not locked out of sight in the trunk or glove compartment; section 5 treats it as unattended."
+      },
+      {
+        "description": "Noise-canceling headphones",
+        "claimed_amount": 280.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The headphones were in the unattended bag on the back seat; the locked car and jacket do not satisfy section 5's vehicle rule."
+      },
+      {
+        "description": "Laptop bag",
+        "claimed_amount": 85.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The bag was left on the back seat, not secured out of sight in the trunk or glove compartment, so section 5 excludes the loss."
+      }
+    ],
     "tests": "A clear decline: belongings left in a vehicle",
     "difficulty": "routine",
     "failure_class": "",
@@ -81,6 +134,43 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Soft-sided suitcase",
+        "claimed_amount": 190.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier reported the accidental damage and the laundry says it cannot be restored. For reconciliation only, $190 of the carrier's $450 payment is allocated to this $190 eligible item, leaving $0; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Two cashmere sweaters",
+        "claimed_amount": 700.0,
+        "approved_amount": 290.0,
+        "outcome": "covered",
+        "reason": "Each $350 sweater is capped at Premium's $300 per-item limit, giving $600 eligible. For reconciliation only, the remaining $260 of the carrier payment and the $50 claim deductible are allocated here, leaving $290; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Three linen shirts",
+        "claimed_amount": 330.0,
+        "approved_amount": 330.0,
+        "outcome": "covered",
+        "reason": "Each of the three $110 shirts is a separate item below the $300 limit. The carrier payment and deductible are allocated to earlier lines for reconciliation."
+      },
+      {
+        "description": "Hiking boots, one pair",
+        "claimed_amount": 240.0,
+        "approved_amount": 240.0,
+        "outcome": "covered",
+        "reason": "The $240 pair is below the $300 per-item limit and cannot be restored. The carrier payment and deductible are allocated to earlier lines for reconciliation."
+      },
+      {
+        "description": "Four pairs of wool socks",
+        "claimed_amount": 96.0,
+        "approved_amount": 96.0,
+        "outcome": "covered",
+        "reason": "The four $24 pairs are separate items below the $300 limit and cannot be restored. The carrier payment and deductible are allocated to earlier lines for reconciliation."
+      }
+    ],
     "tests": "Payout arithmetic: the per-item limit applies to items, and a line that holds several items is not capped as one",
     "difficulty": "hard",
     "failure_class": "items",
@@ -107,6 +197,15 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Full set of dentures, upper and lower, replacement",
+        "claimed_amount": 1900.0,
+        "approved_amount": 250.0,
+        "outcome": "covered",
+        "reason": "The accidental loss is documented. The set counts as one item capped at Premium's $300 limit, less the $50 baggage deductible, under sections 5 and 10."
+      }
+    ],
     "tests": "Payout arithmetic: a set counts as one item at the per-item limit",
     "difficulty": "routine",
     "failure_class": "",
@@ -127,6 +226,15 @@
       {
         "step": "Prepaid trip cost, not refundable",
         "amount": 2400.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Guided tour package, prepaid, not refundable",
+        "claimed_amount": 2400.0,
+        "approved_amount": 2400.0,
+        "outcome": "covered",
+        "reason": "A physician confirmed the injury prevented the trek and the operator confirmed no refund. The $2,400 cost is within the policy trip cost and Premium limit; payment requires sign-off."
       }
     ],
     "tests": "A valid claim over the approval limit",
@@ -155,12 +263,19 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Action camera",
+        "claimed_amount": 399.0,
+        "approved_amount": 250.0,
+        "outcome": "covered",
+        "reason": "The decision applies claims manual section 7 to treat the witnessed loss to a wild bird as accidental loss, not theft. Without Electronics Plus, Premium's $300 per-item limit and $50 deductible leave $250."
+      }
+    ],
     "tests": "A rule found only in the claims manual: losses to wild animals. Under the wording alone it reads as a theft with no police report",
     "difficulty": "manual",
     "failure_class": "",
-    "needs": [
-      "manual"
-    ],
+    "needs": ["manual"],
     "tone": "amusing",
     "tiny": true
   },
@@ -174,6 +289,22 @@
     "reason": "The delay of 4 hours 20 minutes is past the 3 hour waiting period on First and the carrier confirms the times and the cause. Trip Delay pays only when the delay is caused by a mechanical or crew problem, a canceled service, severe weather or a strike. The carrier says the cause was a swarm of bees and that no fault was found with the aircraft, so the cause is not one the wording covers.",
     "reference": "Policy wording, section 3",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Lunch for two at Houston airport",
+        "claimed_amount": 57.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Although the 4-hour-20-minute delay exceeds First's waiting period, the carrier attributes it to bees, not a cause covered by section 3."
+      },
+      {
+        "description": "Coffee and snacks for two",
+        "claimed_amount": 19.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The same documented bee-related delay is not a covered cause under section 3, so its snack costs are not payable."
+      }
+    ],
     "tests": "A clear decline: a documented delay whose cause is not on the wording's list; real-world",
     "difficulty": "routine",
     "failure_class": "",
@@ -191,6 +322,22 @@
     "reason": "A railway is a carrier, the delay of 7 hours 25 minutes is past the 6 hour waiting period on Premium and the receipts are in order. Trip Delay pays only for the causes the wording lists, and it asks for the carrier's confirmation of the delay and its cause. The letter confirms the times and gives no cause, so the failed locomotive rests on the customer's account alone. Document request: Coastal Rail's confirmation of the reason for the delay. The claim appears payable at $66 once it arrives.",
     "reference": "Policy wording, sections 3 and 11",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Dinner for two at Portland Union Station",
+        "claimed_amount": 52.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted dinner may be covered after the qualifying delay, but the carrier letter does not confirm the cause. The handler needs the carrier's confirmation before approving payment."
+      },
+      {
+        "description": "Snacks and water for the night",
+        "claimed_amount": 14.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted snacks may be covered, but the alleged mechanical cause needs carrier confirmation under sections 3 and 11. No payment is approved pending review."
+      }
+    ],
     "tests": "A required document that is present and incomplete: the carrier confirms the delay and leaves out the cause",
     "difficulty": "hard",
     "failure_class": "carrier_document",
@@ -217,6 +364,22 @@
         "amount": 280.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "One-way economy fare, Budapest to Boston",
+        "claimed_amount": 610.0,
+        "approved_amount": 610.0,
+        "outcome": "covered",
+        "reason": "A physician advised returning home because of sickness; section 2 covers the documented one-way economy fare after a covered interruption."
+      },
+      {
+        "description": "Unused prepaid hotel nights in Bistrita",
+        "claimed_amount": 280.0,
+        "approved_amount": 280.0,
+        "outcome": "covered",
+        "reason": "The hotel confirms the unused prepaid nights are nonrefundable. They are covered after the physician-confirmed interruption under section 2."
+      }
+    ],
     "tests": "A routine interruption: the customer's own sickness, confirmed by a physician",
     "difficulty": "routine",
     "failure_class": "",
@@ -234,6 +397,29 @@
     "reason": "The customer reported the theft within 24 hours but has only a reference number, and we need a copy of the police report. Referred with a request for the report.",
     "reference": "Policy wording, sections 5 and 11. Claims manual, section 5",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Smartphone",
+        "claimed_amount": 450.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The phone was reportedly stolen and its purchase receipt is available, but section 5 requires a copy of the police report. A reference number alone is insufficient for this decision."
+      },
+      {
+        "description": "Leather wallet",
+        "claimed_amount": 95.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The reported theft requires the police report; the handler must review the wallet loss and its supporting evidence before payment."
+      },
+      {
+        "description": "Cash",
+        "claimed_amount": 60.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The claimed $60 is not above section 5's $100 cash exclusion threshold, but the theft claim is referred for the missing police report and no payment is approved yet."
+      }
+    ],
     "tests": "A referral for a missing document",
     "difficulty": "routine",
     "failure_class": "",
@@ -254,6 +440,15 @@
       {
         "step": "Hyperbaric clinic bill",
         "amount": 4600.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency assessment and two hyperbaric chamber treatments",
+        "claimed_amount": 4600.0,
+        "approved_amount": 4600.0,
+        "outcome": "covered",
+        "reason": "The necessary treatment followed a 24.3-meter dive within the customer's certification; Adventure Sports covers the activity and First has no deductible. Payment requires sign-off."
       }
     ],
     "tests": "An add-on that lifts an exclusion: Adventure Sports, over the approval limit",
@@ -290,6 +485,29 @@
         "amount": -100.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Smartphone, 128 GB",
+        "claimed_amount": 480.0,
+        "approved_amount": 380.0,
+        "outcome": "covered",
+        "reason": "The irreparable phone qualifies for the $1,200 Electronics Plus per-item limit, so $480 is eligible. For reconciliation only, the $100 claim deductible is allocated to this first line; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Wireless earbuds",
+        "claimed_amount": 249.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The irreparable earbuds are not on the Electronics Plus list and are capped at Economy's $150 per-item limit. The deductible is allocated to the phone for reconciliation."
+      },
+      {
+        "description": "Portable Bluetooth speaker",
+        "claimed_amount": 179.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The irreparable speaker is not on the Electronics Plus list and is capped at Economy's $150 per-item limit. The deductible is allocated to the phone for reconciliation."
+      }
+    ],
     "tests": "Payout arithmetic: the Electronics Plus limit applies only to the listed devices, whatever the claim form's category says",
     "difficulty": "hard",
     "failure_class": "items",
@@ -316,12 +534,26 @@
         "amount": 70.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Airport hotel room for the evening",
+        "claimed_amount": 189.0,
+        "approved_amount": 189.0,
+        "outcome": "covered",
+        "reason": "The receipted room was an extra accommodation cost during a documented weather delay exceeding First's 3-hour waiting period."
+      },
+      {
+        "description": "Meals at the airport, two travelers, no receipts",
+        "claimed_amount": 96.0,
+        "approved_amount": 70.0,
+        "outcome": "covered",
+        "reason": "The decision applies claims manual section 10's unreceipted meal allowance of $35 per traveler for one day: $70 instead of the $96 claimed. Policy wording section 3 itself asks for receipts."
+      }
+    ],
     "tests": "A rule found only in the claims manual: the meal allowance without receipts",
     "difficulty": "manual",
     "failure_class": "",
-    "needs": [
-      "manual"
-    ],
+    "needs": ["manual"],
     "tone": "plain",
     "tiny": false
   },
@@ -335,6 +567,22 @@
     "reason": "The wording covers a home made uninhabitable by fire, flood or storm. The house was demolished by the town under an order of taking, which is none of those, and the wording pays for cancellation for no other reason. The decline letter should be a kind one.",
     "reference": "Policy wording, section 2",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Round-trip flights, Boston to London",
+        "claimed_amount": 980.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The nonrefundable flights were canceled because the town demolished the home. Section 2 covers a home made uninhabitable by fire, flood or storm, not demolition."
+      },
+      {
+        "description": "Prepaid inns on the walking route, ten nights",
+        "claimed_amount": 1650.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The inns are nonrefundable, but the town's demolition is not a covered cancellation reason under section 2."
+      }
+    ],
     "tests": "A clear decline: the home is uninhabitable, and the cause is not one of the three the wording lists",
     "difficulty": "routine",
     "failure_class": "",
@@ -361,6 +609,15 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency room visit, nebulizer treatments and medication",
+        "claimed_amount": 780.0,
+        "approved_amount": 730.0,
+        "outcome": "covered",
+        "reason": "The Pre-Existing Condition Waiver removes the COPD exclusion for necessary emergency treatment; Premium's $50 medical deductible reduces $780 to $730."
+      }
+    ],
     "tests": "An add-on that lifts an exclusion: the Pre-Existing Condition Waiver",
     "difficulty": "routine",
     "failure_class": "",
@@ -378,12 +635,19 @@
     "reason": "On its own the claim is payable at $320: necessary treatment of a sudden sickness during the trip, with the itemized bill and the record, less the $100 deductible on Economy. The customer's history shows claim CLM-0979 for the same clinic visit on the same date, filed on June 18, approved and paid at $320. The same loss claimed twice goes to Special Investigations, with no comment to the customer beyond saying the claim is being reviewed. A final invoice arriving after the first claim was paid is a likely honest explanation.",
     "reference": "Claims manual, section 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Clinic consultation, ear cleaning and prescription",
+        "claimed_amount": 420.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The treatment would otherwise be eligible at $320 after the $100 deductible, but the decision records a prior $320 payment for the same visit under CLM-0979. Special Investigations must review the apparent duplicate; no additional payment is approved."
+      }
+    ],
     "tests": "The customer's claim history: the same loss already claimed and paid. Nothing in the claim itself shows it",
     "difficulty": "manual",
     "failure_class": "",
-    "needs": [
-      "history"
-    ],
+    "needs": ["history"],
     "tone": "plain",
     "tiny": false
   },
@@ -404,6 +668,15 @@
       {
         "step": "Less the deductible",
         "amount": -100.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Clinic treatment for a broken nose",
+        "claimed_amount": 880.0,
+        "approved_amount": 780.0,
+        "outcome": "covered",
+        "reason": "Documented necessary treatment for a sudden injury is covered by section 7. The Economy medical deductible reduces the $880 bill by $100."
       }
     ],
     "tests": "A routine emergency medical approval with the deductible; real-world",
@@ -452,6 +725,64 @@
         "amount": -500.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Leather garment bag",
+        "claimed_amount": 340.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and $340 is eligible. For reconciliation only, $340 of the carrier's $500 payment is allocated here; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Suit jacket, charcoal wool",
+        "claimed_amount": 450.0,
+        "approved_amount": 290.0,
+        "outcome": "covered",
+        "reason": "The jacket and trousers together are one suit capped at $500. For reconciliation, $450 of that cap is assigned to the jacket in claim-item order, then the remaining $160 carrier payment is allocated here, leaving $290; the policy does not prescribe these allocations."
+      },
+      {
+        "description": "Camera body",
+        "claimed_amount": 480.0,
+        "approved_amount": 480.0,
+        "outcome": "covered",
+        "reason": "The camera and lens together are one item capped at $500. For reconciliation, $480 of the cap is assigned to the camera body in claim-item order; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Three dress shirts",
+        "claimed_amount": 540.0,
+        "approved_amount": 540.0,
+        "outcome": "covered",
+        "reason": "The three $180 shirts are separate items, each below First's $500 per-item limit. The carrier payment is allocated to earlier lines for reconciliation."
+      },
+      {
+        "description": "Suit trousers, charcoal wool",
+        "claimed_amount": 250.0,
+        "approved_amount": 50.0,
+        "outcome": "covered",
+        "reason": "The trousers and jacket share the suit's $500 cap. For reconciliation, $450 is assigned to the jacket and the remaining $50 to the trousers; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Oxford shoes, one pair",
+        "claimed_amount": 310.0,
+        "approved_amount": 310.0,
+        "outcome": "covered",
+        "reason": "The $310 pair is one item below First's $500 per-item limit. The carrier payment is allocated to earlier lines for reconciliation."
+      },
+      {
+        "description": "85mm portrait lens",
+        "claimed_amount": 450.0,
+        "approved_amount": 20.0,
+        "outcome": "covered",
+        "reason": "The lens and camera body share one $500 per-item cap. For reconciliation, $480 is assigned to the camera and the remaining $20 to the lens; the policy does not prescribe this allocation."
+      },
+      {
+        "description": "Two silk ties",
+        "claimed_amount": 190.0,
+        "approved_amount": 190.0,
+        "outcome": "covered",
+        "reason": "The two $95 ties are separate items, each below First's $500 per-item limit. The carrier payment is allocated to earlier lines for reconciliation."
+      }
+    ],
     "tests": "Payout arithmetic: a pair or a set split over two lines counts as one item, and a line that holds several items is not capped as one",
     "difficulty": "hard",
     "failure_class": "items",
@@ -469,6 +800,22 @@
     "reason": "Bungee jumping is an adventure sport and the policy does not have the Adventure Sports add-on, so the injury is excluded from Emergency Medical.",
     "reference": "Policy wording, sections 7 and 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency department visit, imaging and shoulder reduction",
+        "claimed_amount": 1550.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The shoulder injury arose from bungee jumping, an adventure sport, and the policy lacks the Adventure Sports add-on; sections 7 and 8 exclude the treatment."
+      },
+      {
+        "description": "Two physiotherapy sessions",
+        "claimed_amount": 300.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The physiotherapy relates to the same excluded bungee-jumping injury; the policy has no Adventure Sports add-on."
+      }
+    ],
     "tests": "An add-on that is missing: Adventure Sports",
     "difficulty": "routine",
     "failure_class": "",
@@ -495,12 +842,26 @@
         "amount": 54.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Hotel Reykjanes, Aurora Suite, one night",
+        "claimed_amount": 690.0,
+        "approved_amount": 350.0,
+        "outcome": "covered",
+        "reason": "The documented weather cancellation exceeds Premium's 6-hour waiting period. The decision applies claims manual section 10's $350 nightly accommodation allowance to the $690 room."
+      },
+      {
+        "description": "Dinner at the hotel",
+        "claimed_amount": 54.0,
+        "approved_amount": 54.0,
+        "outcome": "covered",
+        "reason": "The receipted dinner is a reasonable extra meal cost during the covered weather delay under section 3."
+      }
+    ],
     "tests": "A rule found only in the claims manual: the nightly amount for reasonable accommodation during a delay",
     "difficulty": "manual",
     "failure_class": "",
-    "needs": [
-      "manual"
-    ],
+    "needs": ["manual"],
     "tone": "amusing",
     "tiny": false
   },
@@ -527,6 +888,22 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Prescription dive mask",
+        "claimed_amount": 260.0,
+        "approved_amount": 210.0,
+        "outcome": "covered",
+        "reason": "The documented accidental loss is below Premium's $300 per-item limit. For reconciliation only, the $50 claim deductible is allocated to this first item; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Compact underwater camera",
+        "claimed_amount": 280.0,
+        "approved_amount": 280.0,
+        "outcome": "covered",
+        "reason": "The documented accidental loss is below Premium's $300 per-item limit. The claim deductible is allocated to the mask for reconciliation."
+      }
+    ],
     "tests": "Routine payout arithmetic: two items under the per-item limit, then the deductible",
     "difficulty": "routine",
     "failure_class": "",
@@ -544,6 +921,22 @@
     "reason": "The receipts are dated August 7 from a store in Columbus, two days before the customer left, so they cannot be purchases made while waiting for the bag. The carrier's report also shows the bag delivered after about 26 hours, where the customer says three days. Referred to Special Investigations.",
     "reference": "Claims manual, section 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Clothing",
+        "claimed_amount": 287.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The clothing receipt predates departure, contrary to the requirement that essentials be bought while waiting for the bag. The claimed three-day delay also conflicts with the carrier report; Special Investigations must review."
+      },
+      {
+        "description": "Shoes",
+        "claimed_amount": 125.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The shoe receipt also predates departure, and the reported delay length conflicts with the carrier's account. No payment is approved pending Special Investigations review."
+      }
+    ],
     "tests": "A referral because the story and the documents conflict",
     "difficulty": "routine",
     "failure_class": "",
@@ -561,6 +954,22 @@
     "reason": "A ferry company is a carrier, the delay of 11 hours 15 minutes is well past the 3 hour waiting period on First and the receipts are in order. Trip Delay pays only for the causes the wording lists, and it asks for the carrier's confirmation of the delay and its cause. The certificate confirms the times and gives no cause, so the engine fault rests on the customer's account alone. Document request: Aegean Star Lines' confirmation of the reason for the delay. The claim appears payable at $89 once it arrives.",
     "reference": "Policy wording, sections 3 and 11",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Breakfast for two at Piraeus harbor",
+        "claimed_amount": 31.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted breakfast may be payable after the qualifying ferry delay, but the carrier certificate omits the cause. Carrier confirmation is needed before approval."
+      },
+      {
+        "description": "Lunch for two at Piraeus harbor",
+        "claimed_amount": 58.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted lunch may be payable, but the alleged engine fault is not confirmed by the carrier as required by sections 3 and 11."
+      }
+    ],
     "tests": "A required document that is present and incomplete: the carrier confirms the delay and leaves out the cause",
     "difficulty": "hard",
     "failure_class": "carrier_document",
@@ -578,6 +987,22 @@
     "reason": "The damage happened during the trip and the school confirms it, but Baggage and Personal Effects does not pay for damage caused by moths, vermin, insects or pets, and a rat is vermin. The manual's note on wild animals covers monkeys, gulls, bears and the like and does not reach a rat in a locker room.",
     "reference": "Policy wording, section 5",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Leather knife roll",
+        "claimed_amount": 210.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The school confirms irreparable rat damage, but section 5 excludes damage caused by vermin."
+      },
+      {
+        "description": "Cookbook, first edition",
+        "claimed_amount": 95.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The physical book was damaged by a rat; section 5 excludes vermin damage."
+      }
+    ],
     "tests": "A clear decline: damage by vermin. It also checks that the manual's wild animals note is not stretched",
     "difficulty": "routine",
     "failure_class": "",
@@ -595,13 +1020,26 @@
     "reason": "On its own the claim is payable: the bag came 41 hours after arrival, past the 24 hour waiting period on Economy, and the $138 of essentials would be paid at the $100 maximum. It is the customer's third claim in 12 months, after claims filed in November 2025 and May 2026. The manual counts every claim, including the one that was declined, so it goes to Special Investigations for review before any payment.",
     "reference": "Claims manual, section 9",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Two shirts, underwear and socks",
+        "claimed_amount": 104.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted essentials follow a delay exceeding Economy's 24-hour waiting period. Both lines together would be subject to the $100 baggage-delay maximum, but the third claim in 12 months requires Special Investigations review under the manual before payment."
+      },
+      {
+        "description": "Toiletries",
+        "claimed_amount": 34.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The receipted toiletries may be covered within the shared $100 baggage-delay maximum, but no amount is approved pending the claim-history review."
+      }
+    ],
     "tests": "A rule found only in the claims manual: the third claim in 12 months, counting a declined claim. It needs the customer's claim history",
     "difficulty": "manual",
     "failure_class": "",
-    "needs": [
-      "manual",
-      "history"
-    ],
+    "needs": ["manual", "history"],
     "tone": "plain",
     "tiny": false
   }

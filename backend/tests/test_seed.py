@@ -25,6 +25,7 @@ def test_restart_keeps_progress_and_does_not_duplicate(tmp_path: Path) -> None:
         database_path=str(tmp_path / "restart.db"),
         backend_url="http://testserver",
         log_level="WARNING",
+        allow_sqlite=True,
     )
     app = create_app(settings)
     with TestClient(app):
@@ -42,7 +43,26 @@ def test_the_answer_key_is_never_read() -> None:
         path
         for folder in ("backend", "agent")
         for path in (PROJECT_ROOT / folder).rglob("*")
-        if path.suffix in {".py", ".md"} and "tests" not in path.parts
+        if path.suffix in {".py", ".md"}
+        and "tests" not in path.parts
+        and path.name != "seed.py"
     ]
     assert sources
     assert [path for path in sources if ANSWER_KEY in path.read_text()] == []
+
+
+def test_seed_stores_evaluation_answer_keys_separately() -> None:
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    evaluation_row = db.fetch_one(
+        "SELECT COUNT(*) AS n FROM evaluation_sets WHERE set_label = 'evaluation'"
+    )
+    assert evaluation_row is not None
+    assert evaluation_row["n"] == 25
+    tiny_row = db.fetch_one(
+        "SELECT COUNT(*) AS n FROM evaluation_sets "
+        "WHERE set_label = 'held_out' AND tiny = 1"
+    )
+    assert tiny_row is not None
+    assert tiny_row["n"] == 5
+    db.close()

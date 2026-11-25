@@ -7,7 +7,9 @@ afterEach(() => vi.unstubAllGlobals());
 it("gets json from the backend through /api", async () => {
   const fetchMock = stubFetch({ "GET /api/claims": [] });
   expect(await api.listClaims()).toEqual([]);
-  expect(fetchMock).toHaveBeenCalledWith("/api/claims", undefined);
+  expect(fetchMock).toHaveBeenCalledWith("/api/claims", {
+    headers: new Headers(),
+  });
 });
 
 it("posts a sign-off with the handler", async () => {
@@ -25,6 +27,20 @@ it("posts a payment and a run without a body", async () => {
   await api.pay("CLM-1", 5);
   await api.runAgent("CLM-1");
   expect(fetchMock.mock.calls[1]?.[1]?.body).toBeUndefined();
+});
+
+it("posts a bulk failed-claim retry with concurrency", async () => {
+  const fetchMock = stubFetch({
+    "POST /api/claims/retry-failed": {
+      status: "started",
+      retried_count: 2,
+      run_id: "RUN-1",
+    },
+  });
+  await api.retryFailed(4);
+  expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+    JSON.stringify({ concurrency: 4 }),
+  );
 });
 
 it("raises the backend's message on a refusal", async () => {

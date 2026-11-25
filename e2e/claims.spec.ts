@@ -41,7 +41,7 @@ test("a payout over the limit is blocked until a handler signs off", async ({
   await expect(page.getByText(/Blocked: payouts over/).first()).toBeVisible();
 
   await page.getByLabel("Handler").selectOption({ label: "Dana Whitfield" });
-  await page.getByRole("button", { name: "Sign off and pay" }).click();
+  await page.getByRole("button", { name: "Approve and pay" }).click();
   await expect(page.getByText("$3,800.00 paid")).toBeVisible();
   await expect(page.getByText("Dana Whitfield", { exact: true })).toBeVisible();
   await expect(page.getByText("Decided", { exact: true })).toBeVisible();

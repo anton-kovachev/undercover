@@ -6,26 +6,36 @@ import uuid
 
 from agent.api import backend_client
 from agent.main import run
+from agent.queue import work_queue as run_queue
 
 logger = logging.getLogger(__name__)
+QUEUE_CAP_ARGUMENTS = 2
 
 
-def waiting_claim_ids() -> list[str]:
-    """Return the ids of the claims waiting for a decision."""
+def waiting_claims() -> list[dict[str, object]]:
+    """Return claims that need fresh work or durable recovery."""
     client = backend_client()
     try:
         claims = client.get("/api/claims").raise_for_status().json()
     finally:
         client.close()
-    return [claim["claim_id"] for claim in claims if claim["status"] == "waiting"]
+    resumable = {"waiting", "in_progress"}
+    return [claim for claim in claims if claim["status"] in resumable]
+
+
+def waiting_claim_ids() -> list[str]:
+    """Return ids for claims that need fresh work or durable recovery."""
+    return [str(claim["claim_id"]) for claim in waiting_claims()]
 
 
 def work_queue() -> int:
     """Decide each waiting claim, carrying on past a failure. Returns failures."""
     failures = 0
-    for claim_id in waiting_claim_ids():
+    for claim in waiting_claims():
+        claim_id = str(claim["claim_id"])
+        thread_id = str(claim.get("thread_id") or f"{claim_id}-{uuid.uuid4().hex[:8]}")
         try:
-            run(claim_id, f"{claim_id}-{uuid.uuid4().hex[:8]}")
+            run(claim_id, thread_id)
         except Exception:
             logger.exception("Claim %s failed", claim_id)
             failures += 1
@@ -35,8 +45,12 @@ def work_queue() -> int:
 def main() -> None:
     """Command line entry: run one claim if given, else the whole queue."""
     logging.basicConfig(level=logging.INFO)
-    if len(sys.argv) > 1:
-        print(run(sys.argv[1], f"{sys.argv[1]}-{uuid.uuid4().hex[:8]}"))
+    arguments = sys.argv[1:]
+    if len(arguments) == QUEUE_CAP_ARGUMENTS and arguments[0] == "--cap":
+        print(run_queue(int(arguments[1])))
+        return
+    if arguments:
+        print(run(arguments[0], f"{arguments[0]}-{uuid.uuid4().hex[:8]}"))
         return
     sys.exit(1 if work_queue() else 0)
 

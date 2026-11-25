@@ -13,11 +13,13 @@ from backend.models import (
     ClaimSummary,
     DecisionRequest,
     Event,
+    Payment,
 )
 
 SUMMARY_COLUMNS = (
     "claim_id, claim_type, summary, submitted_on, amount_claimed, status, "
-    "decision, payout"
+    "decision, payout, error_reason, attempt_count, thread_id, recovery_status, "
+    "last_checkpoint_at"
 )
 
 
@@ -89,7 +91,10 @@ class ClaimRepository:
     def list_summaries(self) -> list[ClaimSummary]:
         """Return every claim as a row of the queue."""
         rows = self._db.fetch_all(
-            f"SELECT {SUMMARY_COLUMNS} FROM claims ORDER BY claim_id"  # noqa: S608
+            f"SELECT {SUMMARY_COLUMNS} FROM claims "  # noqa: S608
+            "WHERE NOT EXISTS (SELECT 1 FROM evaluation_claims "
+            "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
+            "ORDER BY claim_id"
         )
         return [ClaimSummary.model_validate(dict(row)) for row in rows]
 
@@ -102,6 +107,132 @@ class ClaimRepository:
         """Move a claim to a new status."""
         self._db.execute(
             "UPDATE claims SET status = ? WHERE claim_id = ?", (status, claim_id)
+        )
+
+    def start_attempt(self, claim_id: str, thread_id: str) -> None:
+        """Record a fresh claim attempt and its durable thread."""
+        self._db.execute(
+            "UPDATE claims SET status = ?, attempt_count = attempt_count + 1, "
+            "thread_id = ?, dispatch_status = NULL, sign_off_status = NULL, "
+            "sign_off_note = NULL, recovery_status = 'running', "
+            "last_checkpoint_at = NULL WHERE claim_id = ?",
+            (ClaimStatus.IN_PROGRESS, thread_id, claim_id),
+        )
+
+    def save_thread(self, claim_id: str, thread_id: str) -> None:
+        """Store the durable thread used to resume a claim."""
+        self._db.execute(
+            "UPDATE claims SET thread_id = ? WHERE claim_id = ?",
+            (thread_id, claim_id),
+        )
+
+    def save_error(self, claim_id: str, reason: str) -> None:
+        """Store an inference failure and leave the claim ready to retry."""
+        self._db.execute(
+            "UPDATE claims SET status = ?, error_reason = ?, recovery_status = ?, "
+            "last_checkpoint_at = ? WHERE claim_id = ?",
+            (ClaimStatus.ERROR, reason, "failed", now(), claim_id),
+        )
+
+    def save_recovery(self, claim_id: str, status: str, checkpoint_at: str) -> None:
+        """Record the latest durable graph recovery state."""
+        self._db.execute(
+            "UPDATE claims SET recovery_status = ?, last_checkpoint_at = ? "
+            "WHERE claim_id = ?",
+            (status, checkpoint_at, claim_id),
+        )
+
+    def clear_error(self, claim_id: str) -> None:
+        """Clear an old failure when work starts again."""
+        self._db.execute(
+            "UPDATE claims SET error_reason = NULL WHERE claim_id = ?", (claim_id,)
+        )
+
+    def reset_failed(self) -> list[str]:
+        """Return every failed claim to the queue for a fresh attempt."""
+        rows = self._db.fetch_all(
+            "SELECT claim_id FROM claims "
+            "WHERE status = ? ORDER BY submitted_on, claim_id",
+            (ClaimStatus.ERROR,),
+        )
+        claim_ids = [str(row["claim_id"]) for row in rows]
+        if not claim_ids:
+            return []
+        self._db.execute(
+            "UPDATE claims SET status = ?, dispatch_status = NULL WHERE status = ?",
+            (ClaimStatus.WAITING, ClaimStatus.ERROR),
+        )
+        for claim_id in claim_ids:
+            self._db.execute(
+                "UPDATE claim_harness SET retry_disabled = 0, next_attempt_at = NULL "
+                "WHERE claim_id = ?",
+                (claim_id,),
+            )
+        return claim_ids
+
+    def restore_failed(self, claim_ids: list[str]) -> None:
+        """Restore failed status when a bulk retry cannot be dispatched."""
+        if not claim_ids:
+            return
+        placeholders = ", ".join("?" for _ in claim_ids)
+        self._db.execute(
+            f"UPDATE claims SET status = ? WHERE claim_id IN ({placeholders})",  # noqa: S608
+            (ClaimStatus.ERROR, *claim_ids),
+        )
+
+    def resettable_ids(self) -> list[str]:
+        """Return live claims that can be returned to their initial state."""
+        rows = self._db.fetch_all(
+            "SELECT claims.claim_id FROM claims "
+            "WHERE claims.status IN (?, ?, ?, ?) "
+            "AND NOT EXISTS (SELECT 1 FROM evaluation_claims "
+            "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
+            "ORDER BY claims.claim_id",
+            (
+                ClaimStatus.IN_PROGRESS,
+                ClaimStatus.WAITING_FOR_SIGN_OFF,
+                ClaimStatus.DECIDED,
+                ClaimStatus.ERROR,
+            ),
+        )
+        return [str(row["claim_id"]) for row in rows]
+
+    def reset(self, claim_ids: list[str]) -> None:
+        """Clear all mutable claim state and return claims to waiting."""
+        if not claim_ids:
+            return
+        placeholders = ", ".join("?" for _ in claim_ids)
+        params = tuple(claim_ids)
+        for table in (
+            "events",
+            "payments",
+            "claim_harness",
+            "model_usage",
+            "claim_timing",
+            "harness_activity",
+            "harness_todos",
+        ):
+            self._db.execute(
+                f"DELETE FROM {table} WHERE claim_id IN ({placeholders})",  # noqa: S608
+                params,
+            )
+        rows = self._db.fetch_all(
+            f"SELECT thread_id FROM claims WHERE claim_id IN ({placeholders}) "  # noqa: S608
+            "AND thread_id IS NOT NULL",  # noqa: S608
+            params,
+        )
+        thread_ids = [str(row["thread_id"]) for row in rows]
+        self._db.delete_checkpoints(thread_ids)
+        self._db.execute(
+            f"UPDATE claims SET status = ?, decision = NULL, payout = NULL, "  # noqa: S608
+            "reason = NULL, policy_section = NULL, decided_at = NULL, "
+            "signed_off_by = NULL, signed_off_at = NULL, paid_amount = NULL, "
+            "paid_at = NULL, error_reason = NULL, attempt_count = 0, "
+            "thread_id = NULL, sign_off_status = NULL, sign_off_note = NULL, "
+            "sign_off_requested_at = NULL, dispatch_status = NULL, "
+            "recovery_status = NULL, last_checkpoint_at = NULL "
+            f"WHERE claim_id IN ({placeholders})",  # noqa: S608
+            (ClaimStatus.WAITING, *claim_ids),
         )
 
     def save_decision(
@@ -125,17 +256,60 @@ class ClaimRepository:
     def save_sign_off(self, claim_id: str, handler_id: str) -> None:
         """Store a handler's sign-off."""
         self._db.execute(
-            "UPDATE claims SET signed_off_by = ?, signed_off_at = ? WHERE claim_id = ?",
+            "UPDATE claims SET signed_off_by = ?, signed_off_at = ?, "
+            "sign_off_status = 'approved', sign_off_note = NULL, "
+            "dispatch_status = 'pending' WHERE claim_id = ?",
             (handler_id, now(), claim_id),
         )
 
-    def save_payment(self, claim_id: str, amount: float, paid_at: str) -> None:
-        """Store a payment and mark the claim decided."""
+    def save_sign_off_rejection(
+        self, claim_id: str, handler_id: str, note: str, status: ClaimStatus
+    ) -> None:
+        """Store a rejection and clear the proposal for agent re-review."""
         self._db.execute(
-            "UPDATE claims SET paid_amount = ?, paid_at = ?, status = ? "
-            "WHERE claim_id = ?",
-            (amount, paid_at, ClaimStatus.DECIDED, claim_id),
+            "UPDATE claims SET decision = NULL, payout = NULL, reason = NULL, "
+            "policy_section = NULL, decided_at = NULL, signed_off_by = ?, "
+            "signed_off_at = ?, sign_off_status = 'rejected', sign_off_note = ?, "
+            "dispatch_status = 'pending', status = ? WHERE claim_id = ?",
+            (handler_id, now(), note, status, claim_id),
         )
+
+    def set_dispatch_status(self, claim_id: str, status: str) -> None:
+        """Record whether resumption was dispatched to the agent service."""
+        self._db.execute(
+            "UPDATE claims SET dispatch_status = ? WHERE claim_id = ?",
+            (status, claim_id),
+        )
+
+    def save_payment(self, claim_id: str, amount: float, paid_at: str) -> Payment:
+        """Store one payment and mark the claim decided."""
+        existing = self._db.fetch_one(
+            "SELECT amount, paid_at FROM payments WHERE claim_id = ?", (claim_id,)
+        )
+        if existing is None:
+            self._db.execute(
+                "INSERT OR IGNORE INTO payments (claim_id, amount, paid_at) "
+                "VALUES (?, ?, ?)",
+                (claim_id, amount, paid_at),
+            )
+            existing = self._db.fetch_one(
+                "SELECT amount, paid_at FROM payments WHERE claim_id = ?",
+                (claim_id,),
+            )
+        if existing is None:
+            raise RuntimeError(f"Payment record was not created for {claim_id}")
+        payment = Payment(
+            claim_id=claim_id,
+            amount=float(existing["amount"]),
+            paid_at=str(existing["paid_at"]),
+        )
+        if round(payment.amount, 2) == round(amount, 2):
+            self._db.execute(
+                "UPDATE claims SET paid_amount = ?, paid_at = ?, status = ? "
+                "WHERE claim_id = ?",
+                (payment.amount, payment.paid_at, ClaimStatus.DECIDED, claim_id),
+            )
+        return payment
 
     def _to_claim(self, row: sqlite3.Row) -> Claim:
         values = dict(row)
@@ -144,4 +318,11 @@ class ClaimRepository:
             ClaimDocument(**document) for document in json.loads(values["documents"])
         ]
         values["events"] = self._events.for_claim(values["claim_id"])
+        values["evaluation_copy"] = (
+            self._db.fetch_one(
+                "SELECT 1 FROM evaluation_claims WHERE copy_claim_id = ?",
+                (values["claim_id"],),
+            )
+            is not None
+        )
         return Claim.model_validate(values)

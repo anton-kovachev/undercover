@@ -2,5 +2,15 @@
 
 from agent.demo import demo_runner
 from backend.main import create_app
+from backend.settings import Environment, Settings
 
-app = create_app(runner=demo_runner)
+app = create_app(
+    Settings(
+        environment=Environment.LOCAL,
+        database_path=":memory:",
+        backend_url="http://127.0.0.1:8100",
+        log_level="WARNING",
+        allow_sqlite=True,
+    ),
+    runner=demo_runner,
+)
