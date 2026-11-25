@@ -49,9 +49,16 @@ class HarnessRepository:
             run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
             self._db.execute(
                 "INSERT INTO harness_runs "
-                "(run_id, status, claim_cap, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (run_id, RunStatus.RUNNING, claim_cap, timestamp, timestamp),
+                "(run_id, status, claim_cap, created_at, updated_at, "
+                "configuration_version) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    RunStatus.RUNNING,
+                    claim_cap,
+                    timestamp,
+                    timestamp,
+                    self._current_configuration_version(),
+                ),
             )
             for claim in claims:
                 self._db.execute(
@@ -64,6 +71,12 @@ class HarnessRepository:
                 run_id, None, "coordinator", "run_started", "Queue run started"
             )
         return self.get(run_id)
+
+    def _current_configuration_version(self) -> int:
+        row = self._db.fetch_one(
+            "SELECT version FROM agent_configurations WHERE is_current = ?", (True,)
+        )
+        return int(row["version"]) if row else 1
 
     def available_claims(self) -> list[AvailableClaim]:
         """Return waiting claims that have not been disabled from automatic work."""

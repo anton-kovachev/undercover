@@ -130,3 +130,11 @@ def test_queue_coordinator_uses_a_fresh_worker_for_each_claim(
     run = client.get("/api/runs/current").json()
     assert run["status"] == "completed"
     assert {todo["status"] for todo in run["todos"]} == {"done"}
+
+
+def test_a_run_records_the_configuration_version_it_started_with(
+    client: TestClient,
+) -> None:
+    """The run keeps the version in force when it began."""
+    run = start(client, 1)
+    assert run["configuration_version"] == 1

@@ -621,6 +621,15 @@ class Database:
                 self._connection.execute(
                     f"ALTER TABLE evaluations ADD COLUMN {name} {definition}"  # noqa: S608
                 )
+        run_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(harness_runs)")
+        }
+        if "configuration_version" not in run_columns:
+            self._connection.execute(
+                "ALTER TABLE harness_runs "
+                "ADD COLUMN configuration_version INTEGER NOT NULL DEFAULT 1"
+            )
 
     def execute(self, sql: str, params: Sequence[object] = ()) -> int:
         """Run one statement and return the id of the last inserted row."""
