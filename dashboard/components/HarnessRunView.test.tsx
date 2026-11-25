@@ -109,3 +109,33 @@ it("resumes a paused queue run with its claim cap", async () => {
     );
   });
 });
+
+it("explains in plain language that an open breaker paused new work", async () => {
+  stubFetch({
+    "GET /api/runs/current": { ...run, status: "paused" },
+    "GET /api/breakers": [
+      {
+        category: "model",
+        state: "open",
+        consecutive_failures: 3,
+        opened_at: "2026-01-01T00:00:00Z",
+        reason: "TimeoutError: no reply",
+        retry_after: "2026-01-01T00:01:00Z",
+      },
+      {
+        category: "backend",
+        state: "closed",
+        consecutive_failures: 0,
+        opened_at: null,
+        reason: null,
+        retry_after: null,
+      },
+    ],
+  });
+  render(<HarnessRunView />);
+
+  const notice = await screen.findByText(/New work is paused/);
+  expect(notice.textContent).toContain("the AI model provider");
+  expect(notice.textContent).toContain("TimeoutError: no reply");
+  expect(screen.queryByText(/UnderCover backend/)).toBeNull();
+});

@@ -251,6 +251,15 @@ export interface HarnessRun {
   todos: HarnessTodo[];
 }
 
+export interface BreakerState {
+  category: "backend" | "model";
+  state: "closed" | "open" | "half_open";
+  consecutive_failures: number;
+  opened_at: string | null;
+  reason: string | null;
+  retry_after: string | null;
+}
+
 export interface DispatchResponse {
   status: string;
   run_id: string | null;

@@ -8,6 +8,7 @@ import type {
   EvaluationSetLabel,
   Handler,
   HarnessActivity,
+  BreakerState,
   HarnessRun,
   PolicyDetail,
   RunStarted,
@@ -87,6 +88,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(settings),
     }),
+  listBreakers: () => request<BreakerState[]>("/breakers"),
   getCurrentRun: () => request<HarnessRun>("/runs/current"),
   pauseRun: (id: string) => post<HarnessRun>(`/runs/${id}/pause`),
   resumeRun: (id: string, concurrency: number) =>

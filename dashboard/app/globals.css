@@ -194,6 +194,14 @@ code,
   color: var(--ink-soft);
 }
 
+.breaker-notice {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--marigold);
+  background: var(--moon-stone);
+  color: var(--marigold-text);
+}
+
 .dispatch-actions {
   display: flex;
   align-items: end;

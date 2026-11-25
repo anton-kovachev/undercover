@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "../lib/api";
+import type { BreakerState } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
 import { useState } from "react";
 import { useConfirmDialog } from "./useConfirmDialog";
@@ -13,7 +14,27 @@ const TODO_LABELS = {
   cancelled: "Cancelled",
 } as const;
 
+const DEPENDENCY_LABELS = {
+  backend: "the UnderCover backend",
+  model: "the AI model provider",
+} as const;
+
+const keepWatchingBreakers = (breakers: BreakerState[]) =>
+  breakers.some((breaker) => breaker.state !== "closed");
+
+function breakerOutlook(breaker: BreakerState): string {
+  if (breaker.state === "half_open") {
+    return "; the agent is testing it with one claim.";
+  }
+  if (breaker.retry_after) {
+    return `; it will be tried again after ${new Date(breaker.retry_after).toLocaleTimeString()}.`;
+  }
+  return ".";
+}
+
 export function HarnessRunView() {
+  const { data: breakers } = useFetch(api.listBreakers, keepWatchingBreakers);
+  const tripped = (breakers ?? []).filter((item) => item.state !== "closed");
   const {
     data: run,
     error,
@@ -61,6 +82,14 @@ export function HarnessRunView() {
           Working up to {run.claim_cap} claims.
         </p>
         {run.summary && <p>{run.summary}</p>}
+        {tripped.map((breaker) => (
+          <p className="breaker-notice" key={breaker.category} role="status">
+            New work is paused because {DEPENDENCY_LABELS[breaker.category]} is
+            not responding
+            {breakerOutlook(breaker)}
+            {breaker.reason && ` Last error: ${breaker.reason}`}
+          </p>
+        ))}
         {run.status === "running" && (
           <div className="run-controls">
             <button
