@@ -3,9 +3,14 @@
 import { useCallback, useState } from "react";
 import { api } from "../lib/api";
 import { useHandlerAccess, type HandlerAccess } from "../lib/handlerAccess";
-import type { ImprovementProposal, ImprovementRound } from "../lib/types";
+import type {
+  ConfigurationVersion,
+  ImprovementProposal,
+  ImprovementRound,
+} from "../lib/types";
 import { useFetch } from "../lib/useFetch";
 import { ImprovementCharts } from "./ImprovementCharts";
+import { RoundHistory } from "./ImprovementRoundHistory";
 import { LoadingOverlay } from "./LoadingOverlay";
 import { StatusLabel } from "./StatusLabel";
 import { useConfirmDialog, type ConfirmControls } from "./useConfirmDialog";
@@ -32,6 +37,8 @@ export function ImprovementView() {
   const [busy, setBusy] = useState(false);
   const handlersFetch = useFetch(api.listHandlers);
   const access = useHandlerAccess(handlersFetch.data ?? []);
+  const configurationsFetch = useFetch(api.listConfigurations);
+  const recipesFetch = useFetch(api.listRecipes);
   const { ask, dialog } = useConfirmDialog();
 
   const action: Action = (work, success) => {
@@ -101,6 +108,7 @@ export function ImprovementView() {
           confirm={ask}
           round={current}
           proposal={pendingProposal}
+          configurations={configurationsFetch.data ?? []}
           busy={busy}
           decisionReason={decisionReason}
           setDecisionReason={setDecisionReason}
@@ -108,7 +116,11 @@ export function ImprovementView() {
         />
       )}
       <ImprovementCharts current={current} rounds={roundsFetch.data} />
-      <RoundHistory rounds={roundsFetch.data} />
+      <RoundHistory
+        rounds={roundsFetch.data}
+        configurations={configurationsFetch.data ?? []}
+        recipes={recipesFetch.data ?? []}
+      />
       {dialog}
     </section>
   );
@@ -211,11 +223,56 @@ function RoundControls({
   );
 }
 
+const PROGRESS_STEPS: { status: ImprovementRound["status"]; label: string }[] =
+  [
+    { status: "running", label: "Initial evaluations and improver work" },
+    { status: "waiting_for_change_approval", label: "Change approval" },
+    { status: "evaluating", label: "Final evaluations" },
+    { status: "waiting_for_recipe_approval", label: "Recipe approval" },
+    { status: "finished", label: "Verdict" },
+  ];
+
+function RoundProgress({ round }: Readonly<{ round: ImprovementRound }>) {
+  if (round.status === "stopped") {
+    return (
+      <div className="round-progress">
+        <p className="round-progress-note">Stopped before completion.</p>
+      </div>
+    );
+  }
+  const stepIndex = PROGRESS_STEPS.findIndex(
+    (step) => step.status === round.status,
+  );
+  return (
+    <div className="round-progress">
+      <ol className="round-progress-steps">
+        {PROGRESS_STEPS.map((step, index) => {
+          let state: "done" | "current" | "pending" = "pending";
+          if (index < stepIndex) {
+            state = "done";
+          } else if (index === stepIndex) {
+            state = "current";
+          }
+          return (
+            <li key={step.status} className={`round-progress-step ${state}`}>
+              {step.label}
+            </li>
+          );
+        })}
+      </ol>
+      {round.progress && (
+        <p className="round-progress-note">{round.progress}</p>
+      )}
+    </div>
+  );
+}
+
 function CurrentRound({
   access,
   confirm,
   round,
   proposal,
+  configurations,
   busy,
   decisionReason,
   setDecisionReason,
@@ -225,6 +282,7 @@ function CurrentRound({
   confirm: ConfirmControls["ask"];
   round: ImprovementRound;
   proposal: ImprovementProposal | undefined;
+  configurations: ConfigurationVersion[];
   busy: boolean;
   decisionReason: string;
   setDecisionReason: (value: string) => void;
@@ -257,11 +315,14 @@ function CurrentRound({
           <dd className="mono">${round.cost.toFixed(4)}</dd>
         </div>
       </dl>
+      <RoundProgress round={round} />
       {proposal && (
         <ProposalReview
           access={access}
           confirm={confirm}
           proposal={proposal}
+          configurations={configurations}
+          currentVersion={round.current_version}
           busy={busy}
           decisionReason={decisionReason}
           setDecisionReason={setDecisionReason}
@@ -272,10 +333,67 @@ function CurrentRound({
   );
 }
 
+function ModelSettingsDiff({
+  proposal,
+  configurations,
+  currentVersion,
+}: Readonly<{
+  proposal: ImprovementProposal;
+  configurations: ConfigurationVersion[];
+  currentVersion: number;
+}>) {
+  const before = configurations.find(
+    (version) => version.version === currentVersion,
+  );
+  if (!before || proposal.kind !== "configuration") {
+    return null;
+  }
+  const afterModel = proposal.model ?? before.model;
+  const afterEffort = proposal.reasoning_effort ?? before.reasoning_effort;
+  const modelChanged = afterModel !== before.model;
+  const effortChanged = afterEffort !== before.reasoning_effort;
+  if (!modelChanged && !effortChanged) {
+    return null;
+  }
+  return (
+    <table className="comparison-table model-settings-diff">
+      <thead>
+        <tr>
+          <th>Setting</th>
+          <th>Before</th>
+          <th>After</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Model</td>
+          <td className={modelChanged ? "degraded" : undefined}>
+            {before.model}
+          </td>
+          <td className={modelChanged ? "improved" : undefined}>
+            {afterModel}
+          </td>
+        </tr>
+        <tr>
+          <td>Reasoning effort</td>
+          <td className={effortChanged ? "degraded" : undefined}>
+            {before.reasoning_effort}
+          </td>
+          <td className={effortChanged ? "improved" : undefined}>
+            {afterEffort}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
 function ProposalReview({
   access,
   confirm,
   proposal,
+  configurations,
+  currentVersion,
   busy,
   decisionReason,
   setDecisionReason,
@@ -284,6 +402,8 @@ function ProposalReview({
   access: HandlerAccess;
   confirm: ConfirmControls["ask"];
   proposal: ImprovementProposal;
+  configurations: ConfigurationVersion[];
+  currentVersion: number;
   busy: boolean;
   decisionReason: string;
   setDecisionReason: (value: string) => void;
@@ -294,6 +414,11 @@ function ProposalReview({
       <h3>Proposal awaiting approval</h3>
       <p>{proposal.change_summary}</p>
       <p>{proposal.proposer_reason}</p>
+      <ModelSettingsDiff
+        proposal={proposal}
+        configurations={configurations}
+        currentVersion={currentVersion}
+      />
       {proposal.diff && <pre className="diff">{proposal.diff}</pre>}
       <label className="dispatch-field">
         <span>Decision note</span>
@@ -345,42 +470,6 @@ function ProposalReview({
           </button>
         ))}
       </div>
-    </div>
-  );
-}
-
-function RoundHistory({ rounds }: Readonly<{ rounds: ImprovementRound[] }>) {
-  return (
-    <div className="panel">
-      <h2>Round history</h2>
-      {rounds.length === 0 ? (
-        <p>No improvement rounds yet. Start one above to see it here.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Round</th>
-              <th>Status</th>
-              <th>Version</th>
-              <th>Verdict</th>
-              <th className="number">Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rounds.map((round) => (
-              <tr key={round.round_id}>
-                <td className="mono">{round.round_id}</td>
-                <td>
-                  <StatusLabel status={round.status} />
-                </td>
-                <td>{round.tried_version ?? "-"}</td>
-                <td>{round.verdict ?? "-"}</td>
-                <td className="number mono">${round.cost.toFixed(4)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }

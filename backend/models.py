@@ -352,6 +352,7 @@ class ImprovementRound(BaseModel):
         "stopped",
     ]
     recipe_version: int
+    recipe_snapshot: str | None = None
     settings_snapshot: PlatformSettings
     current_version: int
     tried_version: int | None = None
@@ -456,6 +457,22 @@ class ImprovementConfigurationProposalRequest(BaseModel):
 
 class SettingsUpdateRequest(PlatformSettings):
     """Replacement values for all editable platform settings."""
+
+
+class ConfigurationVersionRequest(BaseModel):
+    """A handler-authored configuration version, approved on creation."""
+
+    instructions: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    reasoning_effort: str = Field(min_length=1)
+    change_summary: str = Field(min_length=1)
+
+
+class RecipeVersionRequest(BaseModel):
+    """A handler-authored recipe version, approved on creation."""
+
+    recipe: str = Field(min_length=1)
+    change_summary: str = Field(min_length=1)
 
 
 class Company(BaseModel):

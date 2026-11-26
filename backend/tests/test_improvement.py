@@ -78,6 +78,22 @@ def test_disallowed_model_is_refused_and_recipe_is_versioned() -> None:
     assert improvement.finish(round_record.round_id).status == "finished"
 
 
+def test_round_snapshots_the_full_recipe_content_at_start() -> None:
+    _, improvement, configuration = _repositories()
+    round_record = improvement.start("Try", "H-1")
+    current_recipe = configuration.current_recipe()
+    assert round_record.recipe_version == current_recipe.version
+    assert round_record.recipe_snapshot == current_recipe.recipe
+    # Changing the recipe afterwards must not rewrite the round's snapshot.
+    proposal = improvement.propose_recipe(
+        round_record.round_id, "A totally different recipe", "Clearer", "Because"
+    )
+    improvement.decide_proposal(proposal.proposal_id, "H-1", True, "ok")
+    reloaded = improvement.get(round_record.round_id)
+    assert reloaded.recipe_snapshot == current_recipe.recipe
+    assert reloaded.recipe_snapshot != configuration.current_recipe().recipe
+
+
 def test_evaluation_is_refused_when_the_budget_cannot_pay(monkeypatch) -> None:
     monkeypatch.delenv("MODEL_NAME", raising=False)
     db, improvement, _ = _repositories()
@@ -93,3 +109,35 @@ def test_evaluation_is_refused_when_the_budget_cannot_pay(monkeypatch) -> None:
     )
     assert created.round_id == round_record.round_id
     assert created.tiny
+
+
+def test_round_cost_sums_improver_evaluation_and_judge_spend() -> None:
+    """The round-stop condition must see total spend, not improver cost alone."""
+    db, improvement, _ = _repositories()
+    round_record = improvement.start("Try", "H-1")
+    budget = round_record.settings_snapshot.round_budget
+    improver_only_cost = budget * 0.4
+    db.execute(
+        "UPDATE improvement_rounds SET cost = ? WHERE round_id = ?",
+        (improver_only_cost, round_record.round_id),
+    )
+    # Below budget when only the improver's own cost is counted.
+    assert improvement.get(round_record.round_id).cost == pytest.approx(
+        improver_only_cost
+    )
+    db.execute(
+        "INSERT INTO evaluations (evaluation_id, set_label, concurrency, model, "
+        "reasoning_effort, status, created_at, configuration_version, round_id, "
+        "tiny) VALUES ('EVAL-X', 'held_out', 1, 'm', 'low', 'completed', 'now', "
+        "1, ?, 0)",
+        (round_record.round_id,),
+    )
+    db.execute(
+        "INSERT INTO evaluation_claims "
+        "(evaluation_id, copy_claim_id, source_claim_id, cost, judge_cost) "
+        "VALUES ('EVAL-X', 'CLM-1001', 'CLM-1001', ?, ?)",
+        (budget * 0.35, budget * 0.35),
+    )
+    total = improvement.get(round_record.round_id).cost
+    assert total == pytest.approx(improver_only_cost + budget * 0.7)
+    assert total >= budget

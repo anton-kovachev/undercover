@@ -1,6 +1,7 @@
 """Versioned claim-agent configuration, recipes and platform settings."""
 
 import json
+import os
 from difflib import unified_diff
 from pathlib import Path
 from typing import Final
@@ -50,6 +51,9 @@ class ConfigurationRepository:
     ) -> None:
         """Create version one and initial settings if they do not exist."""
         timestamp = now()
+        configured_model = os.getenv("MODEL_NAME")
+        model = configured_model or "openai/gpt-6-luna"
+        reasoning_effort = "default" if configured_model else "low"
         self._db.execute(
             "INSERT INTO agent_configurations "
             "(version, instructions, model, reasoning_effort, change_summary, "
@@ -58,8 +62,8 @@ class ConfigurationRepository:
             (
                 1,
                 instructions,
-                "openai/gpt-6-luna",
-                "low",
+                model,
+                reasoning_effort,
                 "Initial claim-agent configuration",
                 timestamp,
                 timestamp,
@@ -325,7 +329,17 @@ class ConfigurationRepository:
 
 
 def load_models(data_dir: Path) -> list[ModelOption]:
-    """Load the allowed model catalog from the data directory."""
+    """Load the allowed model catalog, or the sole free MODEL_NAME override."""
+    configured_model = os.getenv("MODEL_NAME")
+    if configured_model:
+        return [
+            ModelOption(
+                model=configured_model,
+                reasoning_efforts=["default"],
+                input_price=0,
+                output_price=0,
+            )
+        ]
     records: list[Record] = json.loads(
         (data_dir / "models.json").read_text(encoding="utf-8")
     )

@@ -25,6 +25,7 @@ from pydantic import SecretStr
 from agent.api import BackendError
 from agent.improver_api import ImproverApi, JsonObject
 from agent.main import DEFAULT_MODEL, OPENROUTER_BASE_URL
+from agent.tracing import start_round_trace
 
 EVALUATION_CONCURRENCY = 25
 RUNS_PER_VERSION = 3
@@ -77,6 +78,81 @@ def _score(evaluation: JsonObject) -> JsonObject:
     }
 
 
+WEAKEST_EXPLANATIONS = 5
+
+
+def _newest_visible_evaluation(
+    evaluations: list[JsonObject],
+) -> JsonObject | None:
+    """Find the newest completed, non-held-out evaluation; its claims are visible."""
+    candidates = [
+        item
+        for item in evaluations
+        if item["status"] == "completed" and item["set_label"] != "held_out"
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: str(item.get("created_at", "")))
+
+
+def _latest_misses_and_weakest_explanations(
+    evaluations: list[JsonObject],
+) -> tuple[list[JsonObject], list[JsonObject]]:
+    """Summarise the newest visible evaluation's misses and weakest explanations.
+
+    Never names a claim: only the agent's own decision, reason and grade.
+    """
+    newest = _newest_visible_evaluation(evaluations)
+    if newest is None:
+        return [], []
+    misses = [
+        {
+            "handler_decision": claim.get("handler_decision"),
+            "agent_decision": claim.get("agent_decision"),
+            "miss_classification": claim.get("miss_classification"),
+            "agent_reason": claim.get("agent_reason"),
+        }
+        for claim in newest["claims"]
+        if claim.get("miss_classification")
+    ]
+    correct = [
+        claim for claim in newest["claims"] if not claim.get("miss_classification")
+    ]
+    weakest = sorted(
+        correct,
+        key=lambda claim: (
+            claim.get("grade") if claim.get("grade") is not None else float("inf")
+        ),
+    )[:WEAKEST_EXPLANATIONS]
+    weakest_explanations = [
+        {
+            "agent_reason": claim.get("agent_reason"),
+            "grade": claim.get("grade"),
+            "grade_letter": claim.get("grade_letter"),
+            "same_grounds": claim.get("same_grounds"),
+            "same_section": claim.get("same_section"),
+        }
+        for claim in weakest
+    ]
+    return misses, weakest_explanations
+
+
+def _prior_round_evidence(rounds: list[JsonObject], round_id: str) -> list[JsonObject]:
+    """Summarise earlier finished or stopped rounds, newest first."""
+    return [
+        {
+            "round_id": item["round_id"],
+            "status": item["status"],
+            "verdict": item.get("verdict"),
+            "verdict_reason": item.get("verdict_reason"),
+            "before_scores": item.get("before_scores"),
+            "after_scores": item.get("after_scores"),
+        }
+        for item in rounds
+        if item["round_id"] != round_id and item["status"] in {"finished", "stopped"}
+    ]
+
+
 def build_tools(api: ImproverApi, round_id: str, evaluate: Evaluate) -> list[Any]:
     """Build the improver's tools for one round."""
 
@@ -87,8 +163,12 @@ def build_tools(api: ImproverApi, round_id: str, evaluate: Evaluate) -> list[Any
         settings = api.get_settings()
         current = api.get_run_configuration(None)
         budget = settings["settings"]["round_budget"]
+        round_evaluations = api.round_evaluations(round_id)
+        misses, weakest_explanations = _latest_misses_and_weakest_explanations(
+            round_evaluations
+        )
         by_version: dict[int, list[JsonObject]] = {}
-        for evaluation in api.round_evaluations(round_id):
+        for evaluation in round_evaluations:
             if evaluation["status"] == "completed":
                 by_version.setdefault(evaluation["configuration_version"], []).append(
                     _score(evaluation)
@@ -102,6 +182,11 @@ def build_tools(api: ImproverApi, round_id: str, evaluate: Evaluate) -> list[Any
                 "settings": settings["settings"],
                 "allowed_models": settings["models"],
                 "results_by_version": by_version,
+                "latest_evaluation_misses": misses,
+                "weakest_correct_explanations": weakest_explanations,
+                "prior_round_evidence": _prior_round_evidence(
+                    api.all_rounds(), round_id
+                ),
             }
         )
 
@@ -247,19 +332,31 @@ def drive(graph: Any, api: ImproverApi, round_id: str, payload: Any) -> str:  # 
     straight back to the improver without reaching a handler.
     """
     config = {"configurable": {"thread_id": thread_id(round_id)}}
-    while True:
-        result = graph.invoke(payload, config, durability="sync")
-        api.set_cost(round_id, _improver_cost(result))
-        interrupts = result.get("__interrupt__")
-        if not interrupts:
-            return "done"
-        request = interrupts[0].value["action_requests"][0]
-        refusal = _record_pending(api, round_id, request)
-        if refusal is None:
-            return "waiting"
-        payload = Command(
-            resume={"decisions": [{"type": "reject", "message": refusal}]}
-        )
+    trace = start_round_trace(round_id, thread_id(round_id))
+    try:
+        while True:
+            result = graph.invoke(payload, config, durability="sync")
+            cost = _improver_cost(result)
+            api.set_cost(round_id, cost)
+            interrupts = result.get("__interrupt__")
+            trace.event(
+                "improver_step",
+                {"cost": cost, "waiting_for_approval": bool(interrupts)},
+            )
+            if not interrupts:
+                trace.close({"status": "done"})
+                return "done"
+            request = interrupts[0].value["action_requests"][0]
+            refusal = _record_pending(api, round_id, request)
+            if refusal is None:
+                trace.close({"status": "waiting"})
+                return "waiting"
+            payload = Command(
+                resume={"decisions": [{"type": "reject", "message": refusal}]}
+            )
+    except Exception as error:
+        trace.close(error=error)
+        raise
 
 
 def _improver_cost(result: JsonObject) -> float:

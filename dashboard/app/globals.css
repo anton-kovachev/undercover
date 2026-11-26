@@ -278,6 +278,43 @@ code,
   margin-top: 1.5rem;
 }
 
+.round-progress {
+  margin-top: 1rem;
+}
+
+.round-progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.round-progress-step {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--ink-soft);
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.round-progress-step.done {
+  border-color: var(--sea-green-text);
+  color: var(--sea-green-text);
+}
+
+.round-progress-step.current {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.round-progress-note {
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+}
+
 .improvement-diagram {
   overflow: hidden;
 }

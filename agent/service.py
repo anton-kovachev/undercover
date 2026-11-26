@@ -229,7 +229,12 @@ def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> b
                 started = worker_api.start_claim(copy_id)
                 thread_id = str(started["thread_id"])
                 run_durable(
-                    worker_api, copy_id, thread_id, llm, evaluation_id=evaluation_id
+                    worker_api,
+                    copy_id,
+                    thread_id,
+                    llm,
+                    evaluation_id=evaluation_id,
+                    round_id=evaluation_record.get("round_id"),
                 )
                 current = worker_api.get_claim(copy_id)
                 result = {

@@ -142,8 +142,15 @@ class TraceStub:
         self.events: list[tuple[str, str, str]] = []
         self.closed: list[tuple[str, str, Any]] = []
 
-    def start(self, claim_id: str, thread_id: str, run_id: Any, evaluation_id: Any):
-        del run_id, evaluation_id
+    def start(
+        self,
+        claim_id: str,
+        thread_id: str,
+        run_id: Any,
+        evaluation_id: Any,
+        round_id: Any = None,
+    ):
+        del run_id, evaluation_id, round_id
         self.started.append((claim_id, thread_id))
         return _RecordedTrace(self, claim_id, thread_id)
 

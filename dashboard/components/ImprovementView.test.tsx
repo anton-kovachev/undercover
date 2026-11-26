@@ -7,7 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { handlers, improvementRound } from "../test-data/fixtures";
+import {
+  configurationVersion,
+  handlers,
+  improvementRound,
+  recipeVersion,
+} from "../test-data/fixtures";
 import { stubFetch } from "../test-data/fakeFetch";
 import { ImprovementView } from "./ImprovementView";
 
@@ -47,6 +52,8 @@ const idle = {
   "GET /api/handlers": handlers,
   "GET /api/improvement/rounds": [],
   "GET /api/improvement/rounds/current": null,
+  "GET /api/configuration": [configurationVersion()],
+  "GET /api/recipes": [recipeVersion()],
 };
 
 const waiting = improvementRound({
@@ -59,6 +66,8 @@ const waitingRoutes = {
   "GET /api/improvement/rounds": [waiting],
   "GET /api/improvement/rounds/current": waiting,
   "GET /api/improvement/rounds/RND-1/proposals": [proposal],
+  "GET /api/configuration": [configurationVersion()],
+  "GET /api/recipes": [recipeVersion()],
 };
 
 function confirmWith(label: string) {
@@ -186,4 +195,72 @@ it("turns the actions off for a handler who cannot sign off over the limit", asy
     const button: HTMLButtonElement = screen.getByRole("button", { name });
     expect(button.disabled).toBe(true);
   }
+});
+
+it("shows the round's progress steps and the current step", async () => {
+  const evaluating = improvementRound({
+    status: "evaluating",
+    tried_version: null,
+    progress: "Evaluation 2 of 3 for version 1",
+  });
+  stubFetch({
+    "GET /api/handlers": handlers,
+    "GET /api/improvement/rounds": [evaluating],
+    "GET /api/improvement/rounds/current": evaluating,
+    "GET /api/improvement/rounds/RND-1/proposals": [],
+    "GET /api/configuration": [configurationVersion()],
+    "GET /api/recipes": [recipeVersion()],
+  });
+  render(<ImprovementView />);
+
+  expect(await screen.findByText("Final evaluations")).toBeDefined();
+  expect(screen.getByText("Final evaluations").className).toContain("current");
+  const steps = screen.getByText("Final evaluations").closest("ol");
+  expect(steps).not.toBeNull();
+  if (!steps) {
+    throw new Error("Progress steps list not found");
+  }
+  expect(within(steps).getByText("Verdict").className).toContain("pending");
+  expect(screen.getByText("Evaluation 2 of 3 for version 1")).toBeDefined();
+});
+
+it("shows the before and after model settings on a configuration proposal", async () => {
+  stubFetch({
+    ...waitingRoutes,
+    "GET /api/improvement/rounds/RND-1/proposals": [
+      { ...proposal, model: "openai/gpt-4o", reasoning_effort: "high" },
+    ],
+  });
+  render(<ImprovementView />);
+
+  await screen.findByText("Proposal awaiting approval");
+  expect(screen.getByText("openai/gpt-4o-mini")).toBeDefined();
+  expect(screen.getByText("openai/gpt-4o")).toBeDefined();
+  expect(screen.getByText("medium")).toBeDefined();
+  expect(screen.getByText("high")).toBeDefined();
+});
+
+it("shows the version and recipe diff for a tried round in the history", async () => {
+  const tried = improvementRound({
+    round_id: "RND-2",
+    status: "finished",
+    tried_version: 2,
+    recipe_version: 1,
+    verdict: "kept",
+  });
+  stubFetch({
+    "GET /api/handlers": handlers,
+    "GET /api/improvement/rounds": [tried],
+    "GET /api/improvement/rounds/current": null,
+    "GET /api/configuration": [
+      configurationVersion({ version: 2, diff: "+ Ask for receipts" }),
+    ],
+    "GET /api/recipes": [recipeVersion({ version: 1, diff: null })],
+  });
+  render(<ImprovementView />);
+
+  const summary = await screen.findByText("RND-2");
+  expect(summary.closest("details")).not.toBeNull();
+  fireEvent.click(summary);
+  expect(screen.getByText("+ Ask for receipts")).toBeDefined();
 });

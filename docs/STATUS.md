@@ -82,4 +82,42 @@ How to run it (Node 26 is required, see `.nvmrc`; run `uv sync` and `npm install
 
 Implementation notes: the payout is capped by the amount claimed, not by per-category plan limits (the agent works the plan limits out from the wording). PostgreSQL is the application runtime database; the `undercover` schema contains the application tables and LangGraph checkpoint tables. A claim's attempt and thread are persisted before execution, graph checkpoints use `durability="sync"`, and the worker resumes saved `waiting`/`in_progress` threads after a restart. Durable sign-off keeps the claim in progress while the saved approval is dispatched to the agent; the legacy direct payment route remains compatible for local tests. Starting a claim that is already in progress is allowed, so a stuck claim can be run again. A missing `DATABASE_URL` fails application startup rather than creating a local database file.
 
+Improvement state implementation now includes:
+
+- `backend/configuration.py` seeds `MODEL_NAME` (when set to a free model) as
+  the sole allowed model at default reasoning and zero price, instead of the
+  lab's fixed allowed-model list.
+- A handler can create an already-approved configuration or recipe version
+  directly (`POST /api/configuration/versions`, `POST /api/recipes/versions`),
+  not only through improver-proposed-and-approved changes; a disallowed model
+  is still refused.
+- `agent/improver.py`'s `read_results` tool returns the latest evaluation's
+  misses, its five weakest correct explanations, and prior finished rounds'
+  evidence (not just the current round), so the improver can read richer
+  context than its own round. The improver's recipe-driven, free-form tool
+  choice (including `conclude_round`) is unchanged by design: the recipe
+  itself (`data/improver_recipe.md`) is a versioned, swappable, improvable
+  artifact, not a fixed sequence to hard-code.
+- `backend/improvement.py` snapshots the full recipe content (not just its
+  version number) at round start, and the round's budget stop condition
+  compares total round spend — evaluations, judge calls and improver cost
+  together — against the configured budget, not improver cost alone.
+- The improver and its evaluation runs carry round-scoped Langfuse trace/
+  session metadata, so a round's work is traceable end to end.
+- `dashboard/components/ImprovementView.tsx` shows a staged progress stepper
+  for the current round (initial evaluations → change approval → final
+  evaluations → recipe approval → verdict, or "stopped"), a before/after
+  model-settings diff on a pending configuration proposal, and an expandable
+  configuration/recipe diff per round in history
+  (`ImprovementRoundHistory.tsx`).
+- `e2e/improvement.spec.ts` covers a senior handler approving a configuration
+  proposal (and the decision surviving a reload — the same fallback path
+  used after a real restart), a senior handler rejecting a proposal with a
+  reason, and concluding a round with no evaluations rolling back the
+  version. The agent-service proposal routes remain unauthenticated by
+  design, matching `docs/PLAN_IMPROVE.md`; a junior handler being denied
+  these actions is covered at the Vitest component level rather than
+  Playwright, since the e2e harness has no Auth stand-in yet to distinguish
+  handler roles (deferred to a later build).
+
 Brand notes: the brand file names Sea Green and Coral without hex values, so the dashboard uses `#2E9E83` and `#F4845F`.

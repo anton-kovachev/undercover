@@ -1,4 +1,5 @@
 import jwt
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -61,6 +62,25 @@ def test_seed_creates_configuration_recipe_models_and_settings() -> None:
     assert settings["models"]
 
 
+def test_model_name_seeds_the_sole_free_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MODEL_NAME", "openrouter/free")
+    with TestClient(_app()) as client:
+        configuration = client.get("/api/configuration").json()
+        settings = client.get("/api/settings").json()
+    assert configuration[0]["model"] == "openrouter/free"
+    assert configuration[0]["reasoning_effort"] == "default"
+    assert settings["models"] == [
+        {
+            "model": "openrouter/free",
+            "reasoning_efforts": ["default"],
+            "input_price": 0,
+            "output_price": 0,
+        }
+    ]
+
+
 def test_senior_handler_can_update_settings() -> None:
     with TestClient(_app()) as client:
         response = client.put(
@@ -88,6 +108,85 @@ def test_regular_handler_cannot_update_settings() -> None:
             },
         )
     assert response.status_code == 403
+
+
+def test_senior_handler_can_create_an_approved_configuration_version() -> None:
+    with TestClient(_app()) as client:
+        response = client.post(
+            "/api/configuration",
+            json={
+                "instructions": "Revised claim-agent instructions.",
+                "model": "openai/gpt-6-luna",
+                "reasoning_effort": "low",
+                "change_summary": "Tightened the payout wording",
+            },
+            headers={
+                "Authorization": f"Bearer {_token('dana.whitfield@undercover.example')}"
+            },
+        )
+        current = client.get("/api/configuration/current").json()
+    assert response.status_code == 200
+    created = response.json()
+    assert created["version"] == 2
+    assert created["is_current"] is True
+    assert created["approved_by"] == "HND-01"
+    assert current["version"] == 2
+
+
+def test_regular_handler_cannot_create_a_configuration_version() -> None:
+    with TestClient(_app()) as client:
+        response = client.post(
+            "/api/configuration",
+            json={
+                "instructions": "Revised claim-agent instructions.",
+                "model": "openai/gpt-6-luna",
+                "reasoning_effort": "low",
+                "change_summary": "Tightened the payout wording",
+            },
+            headers={
+                "Authorization": (
+                    f"Bearer {_token('marcus.oyelaran@undercover.example')}"
+                )
+            },
+        )
+    assert response.status_code == 403
+
+
+def test_a_disallowed_model_is_refused_for_a_new_configuration_version() -> None:
+    with TestClient(_app()) as client:
+        response = client.post(
+            "/api/configuration",
+            json={
+                "instructions": "Revised claim-agent instructions.",
+                "model": "not-a-real-model",
+                "reasoning_effort": "low",
+                "change_summary": "Tightened the payout wording",
+            },
+            headers={
+                "Authorization": f"Bearer {_token('dana.whitfield@undercover.example')}"
+            },
+        )
+    assert response.status_code == 409
+
+
+def test_senior_handler_can_create_an_approved_recipe_version() -> None:
+    with TestClient(_app()) as client:
+        response = client.post(
+            "/api/recipes",
+            json={
+                "recipe": "# Revised recipe\n\nTry harder.",
+                "change_summary": "Sharpened the goals",
+            },
+            headers={
+                "Authorization": f"Bearer {_token('dana.whitfield@undercover.example')}"
+            },
+        )
+        recipes = client.get("/api/recipes").json()
+    assert response.status_code == 200
+    created = response.json()
+    assert created["version"] == 2
+    assert created["is_current"] is True
+    assert any(r["version"] == 2 and r["is_current"] for r in recipes)
 
 
 def test_run_configuration_has_no_scores_and_instructions_follow_current() -> None:

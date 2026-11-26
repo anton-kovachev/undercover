@@ -198,6 +198,7 @@ export interface ImprovementRound {
   verdict: string | null;
   verdict_reason: string | null;
   cost: number;
+  progress: string | null;
   created_at: string;
   updated_at: string;
 }

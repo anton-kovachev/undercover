@@ -1,9 +1,11 @@
 import type {
   Claim,
   ClaimSummary,
+  ConfigurationVersion,
   Handler,
   ImprovementRound,
   PlatformSettings,
+  RecipeVersion,
 } from "../lib/types";
 
 export const waitingClaim: ClaimSummary = {
@@ -131,8 +133,45 @@ export function improvementRound(
     verdict: null,
     verdict_reason: null,
     cost: 0.25,
+    progress: null,
     created_at: "2026-03-01T10:00:00Z",
     updated_at: "2026-03-01T11:00:00Z",
+    ...overrides,
+  };
+}
+
+export function configurationVersion(
+  overrides: Partial<ConfigurationVersion> = {},
+): ConfigurationVersion {
+  return {
+    version: 1,
+    instructions: "Decide claims fairly.",
+    model: "openai/gpt-4o-mini",
+    reasoning_effort: "medium",
+    change_summary: "Initial version",
+    proposed_by: null,
+    approved_by: null,
+    created_at: "2026-03-01T09:00:00Z",
+    approved_at: "2026-03-01T09:00:00Z",
+    is_current: true,
+    diff: null,
+    ...overrides,
+  };
+}
+
+export function recipeVersion(
+  overrides: Partial<RecipeVersion> = {},
+): RecipeVersion {
+  return {
+    version: 1,
+    recipe: "Find mistakes, propose a change, evaluate it.",
+    change_summary: "Initial version",
+    proposed_by: null,
+    approved_by: null,
+    created_at: "2026-03-01T09:00:00Z",
+    approved_at: "2026-03-01T09:00:00Z",
+    is_current: true,
+    diff: null,
     ...overrides,
   };
 }

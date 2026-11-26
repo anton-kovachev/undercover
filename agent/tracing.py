@@ -59,6 +59,7 @@ def start_trace(
     thread_id: str,
     run_id: str | None = None,
     evaluation_id: str | None = None,
+    round_id: str | None = None,
 ) -> Trace:
     """Start a Langfuse trace when credentials are configured."""
     public_key = os.getenv("LANGFUSE_PUBLIC_KEY")
@@ -78,6 +79,26 @@ def start_trace(
             "thread_id": thread_id,
             "run_id": run_id,
             "evaluation_id": evaluation_id,
+            "round_id": round_id,
         },
+    )
+    return trace
+
+
+def start_round_trace(round_id: str, thread_id: str) -> Trace:
+    """Start a Langfuse trace for an improvement round's own improver work."""
+    public_key = os.getenv("LANGFUSE_PUBLIC_KEY")
+    secret_key = os.getenv("LANGFUSE_SECRET_KEY")
+    if not public_key or not secret_key:
+        return NoopTrace()
+    client = Langfuse(public_key=public_key, secret_key=secret_key)
+    trace_id = client.create_trace_id(seed=f"round:{round_id}")
+    trace = LangfuseTrace(
+        client,
+        TraceContext(trace_id=trace_id),
+    )
+    trace.event(
+        "round_context",
+        {"round_id": round_id, "thread_id": thread_id},
     )
     return trace

@@ -43,6 +43,10 @@ class ImproverApi:
         rounds: list[JsonObject] = self._request("GET", "/api/improvement/rounds")
         return [r for r in rounds if r["status"] not in {"finished", "stopped"}]
 
+    def all_rounds(self) -> list[JsonObject]:
+        """Read every round, newest first."""
+        return self._request("GET", "/api/improvement/rounds")
+
     def stop_evaluation(self, evaluation_id: str, reason: str) -> JsonObject:
         """Mark an evaluation stopped."""
         return self._request(

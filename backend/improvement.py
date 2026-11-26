@@ -46,13 +46,14 @@ class ImprovementRepository:
         round_id = f"ROUND-{uuid.uuid4().hex[:8].upper()}"
         self._db.execute(
             "INSERT INTO improvement_rounds "
-            "(round_id, status, recipe_version, settings_snapshot, current_version, "
-            "reason, started_by, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(round_id, status, recipe_version, recipe_snapshot, settings_snapshot, "
+            "current_version, reason, started_by, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 round_id,
                 "running",
                 recipe.version,
+                recipe.recipe,
                 json.dumps(settings.model_dump()),
                 current.version,
                 reason,
@@ -431,6 +432,11 @@ class ImprovementRepository:
             round_id=str(row["round_id"]),
             status=cast("Any", str(row["status"])),
             recipe_version=int(row["recipe_version"]),
+            recipe_snapshot=(
+                str(row["recipe_snapshot"])
+                if row.get("recipe_snapshot") is not None
+                else None
+            ),
             settings_snapshot=PlatformSettings.model_validate(
                 json.loads(str(row["settings_snapshot"]))
             ),

@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS improvement_rounds (
     round_id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     recipe_version INTEGER NOT NULL,
+    recipe_snapshot TEXT,
     settings_snapshot TEXT NOT NULL,
     current_version INTEGER NOT NULL,
     tried_version INTEGER,
@@ -506,6 +507,7 @@ CREATE TABLE IF NOT EXISTS improvement_rounds (
     round_id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     recipe_version INTEGER NOT NULL,
+    recipe_snapshot TEXT,
     settings_snapshot TEXT NOT NULL,
     current_version INTEGER NOT NULL,
     tried_version INTEGER,
@@ -572,6 +574,7 @@ ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS thread_id TEXT;
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS progress TEXT;
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS started_by TEXT;
+ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS recipe_snapshot TEXT;
 CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
 CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """

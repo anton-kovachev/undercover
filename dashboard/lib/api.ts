@@ -80,7 +80,24 @@ export const api = {
   listHandlers: () => request<Handler[]>("/handlers"),
   getInstructions: () => request<TextDocument>("/instructions"),
   listConfigurations: () => request<ConfigurationVersion[]>("/configuration"),
+  createConfigurationVersion: (
+    instructions: string,
+    model: string,
+    reasoningEffort: string,
+    changeSummary: string,
+  ) =>
+    post<ConfigurationVersion>("/configuration", {
+      instructions,
+      model,
+      reasoning_effort: reasoningEffort,
+      change_summary: changeSummary,
+    }),
   listRecipes: () => request<RecipeVersion[]>("/recipes"),
+  createRecipeVersion: (recipe: string, changeSummary: string) =>
+    post<RecipeVersion>("/recipes", {
+      recipe,
+      change_summary: changeSummary,
+    }),
   getSettings: () => request<SettingsResponse>("/settings"),
   updateSettings: (settings: SettingsResponse["settings"]) =>
     request<SettingsResponse>("/settings", {

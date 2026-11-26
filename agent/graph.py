@@ -288,6 +288,7 @@ def run_durable(  # noqa: PLR0913, PLR0917
     run_id: str | None = None,
     evaluation_id: str | None = None,
     control: Callable[[], None] | None = None,
+    round_id: str | None = None,
 ) -> str:
     """Run or resume one durable claim thread."""
     graph = build_graph(api, llm, thread_id, run_id, evaluation_id, control, claim_id)
@@ -300,7 +301,7 @@ def run_durable(  # noqa: PLR0913, PLR0917
     # Seeded from claim_id/thread_id, so every call for this claim thread -
     # whether the first call, a resume after sign-off, or a recovery after a
     # restart - joins the same Langfuse trace.
-    trace = start_trace(claim_id, thread_id, run_id, evaluation_id)
+    trace = start_trace(claim_id, thread_id, run_id, evaluation_id, round_id)
     trace.event(
         "run_durable_segment",
         {"resuming": resume is not None, "has_checkpoint": bool(checkpoint.values)},
