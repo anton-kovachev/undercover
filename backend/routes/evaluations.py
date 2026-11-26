@@ -99,9 +99,13 @@ def complete_evaluation(evaluation_id: str, evaluations: EvaluationsDep) -> Eval
 
 @router.post("/{evaluation_id}/stop", operation_id="stop_evaluation")
 def stop_evaluation(
-    evaluation_id: str, request: EvaluationStopRequest, evaluations: EvaluationsDep
+    evaluation_id: str,
+    request: EvaluationStopRequest,
+    evaluations: EvaluationsDep,
+    current: CurrentHandlerDep,
 ) -> Evaluation:
-    """Mark an evaluation stopped, from the agent service."""
+    """Stop a running evaluation; a handler or the agent service may call this."""
+    _require_action_handler(current)
     try:
         return evaluations.stop(evaluation_id, request.reason)
     except ValueError as error:

@@ -34,6 +34,53 @@ def test_demo_runner_uses_the_demo_model(monkeypatch: pytest.MonkeyPatch) -> Non
     assert isinstance(runs[0][2], demo.DemoModel)
 
 
+def test_demo_dispatch_runner_uses_the_stand_in_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_dispatch(concurrency: int, llm_factory: object) -> dict[str, object]:
+        seen["concurrency"] = concurrency
+        seen["llm_factory"] = llm_factory
+        return {"status": "empty", "results": []}
+
+    monkeypatch.setattr(demo, "dispatch", fake_dispatch)
+    result = demo.demo_dispatch_runner(3)
+    assert result == {"status": "empty", "results": []}
+    assert seen["concurrency"] == 3
+    assert seen["llm_factory"] is demo.StandInModel
+
+
+def test_demo_resume_dispatch_runner_uses_the_stand_in_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run_dispatch(
+        api: object, run_id: str, concurrency: int, llm_factory: object
+    ) -> dict[str, object]:
+        seen["run_id"] = run_id
+        seen["concurrency"] = concurrency
+        seen["llm_factory"] = llm_factory
+        return {"status": "paused", "results": []}
+
+    monkeypatch.setattr(demo, "run_dispatch", fake_run_dispatch)
+
+    class FakeClient:
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(demo, "backend_client", FakeClient)
+    monkeypatch.setattr(demo, "BackendApi", lambda client: "api")
+    result = demo.demo_resume_dispatch_runner("RUN-1", 4)
+    assert result == {"status": "paused", "results": []}
+    assert seen == {
+        "run_id": "RUN-1",
+        "concurrency": 4,
+        "llm_factory": demo.StandInModel,
+    }
+
+
 def test_worker_carries_on_past_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     done: list[str] = []
 

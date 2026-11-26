@@ -21,6 +21,7 @@ export default defineConfig({
         DATABASE_URL: "",
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         UNDERCOVER_AGENT: "",
+        DURABLE_CHECKPOINTER: "memory",
         LANGFUSE_PUBLIC_KEY: "",
         LANGFUSE_SECRET_KEY: "",
       },

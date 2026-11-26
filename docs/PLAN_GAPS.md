@@ -168,48 +168,78 @@ Closes gaps against `docs/PLAN_DURABLE.md`.
 
 Closes gaps against `docs/PLAN_SWARM.md`.
 
-1. Add a LangGraph `RetryPolicy` to the dispatcher's worker node for
-   rate-limit/timeout errors, retrying from the latest checkpoint; when
-   retries are exhausted, leave the claim `in_progress` instead of marking
-   the run claim failed.
-2. Add startup recovery in `agent/service.py` that marks any dispatch or
+1. [x] Add a LangGraph `RetryPolicy`-equivalent to the dispatcher's worker
+   node for rate-limit/timeout errors, retrying from the latest checkpoint;
+   when retries are exhausted, leave the claim `in_progress` instead of
+   marking the run claim failed. **Implementation note:** a literal
+   `langgraph.types.RetryPolicy` attached to the Send-fanned worker node
+   aborts the whole `graph.invoke()` super-step (cancelling every other
+   concurrently dispatched claim) once one claim's retries are exhausted,
+   which is unacceptable for a bounded fan-out dispatcher. `agent/dispatcher.py`
+   instead implements the same retry semantics manually inside
+   `process_claim` (`is_transient()`, a bounded retry loop with backoff,
+   resuming from the same thread_id's checkpoint each attempt), which gives
+   the plan's required behaviour without the whole-invocation-abort problem.
+2. [x] Add startup recovery in `agent/service.py` that marks any dispatch or
    evaluation left `running` as stopped, so a subsequent `/dispatch` or
    evaluation-start can resume cleanly.
-3. Make evaluation stop actually stop in-flight work: thread a real
+3. [x] Make evaluation stop actually stop in-flight work: thread a real
    `should_stop` callback (backed by the backend evaluation status) into
    `execute_evaluation` instead of `lambda: False`, and have
    `backend/routes/evaluations.py`'s stop endpoint signal the running
    service, not just update the record.
-4. Seed the harder and even-harder evaluation sets at startup
-   (`backend/seed.py`) and make them selectable from the evaluation start
-   request in `agent/service.py` and the dashboard scoreboard controls.
-5. Add a bounded connection-budget test for the dispatcher (max 4 per
+4. [invalid-premise] ~~Seed the harder and even-harder evaluation sets at
+   startup (`backend/seed.py`) and make them selectable from the evaluation
+   start request in `agent/service.py` and the dashboard scoreboard
+   controls.~~ **Scope decision:** `data/evals/harder` and
+   `data/evals/even_harder` are lab-only artifacts read directly by
+   `labs/week2day4.ipynb`'s own code; the only other reference to them is a
+   standalone test (`backend/tests/test_held_out_line_items.py`) checking raw
+   JSON content, not product seeding. `docs/SWARM.md`'s own brief says the
+   product has "one of our two labelled sets" (evaluation, held_out) — this
+   item was based on a misreading of the lab materials as a product
+   requirement, and seeding/selecting a third and fourth set is not
+   something `docs/SWARM.md` or the dashboard scoreboard asks for. Not
+   implemented.
+5. [x] Add a bounded connection-budget test for the dispatcher (max 4 per
    process, matching Phase 2's pool) and a concurrency test that exceeding
    the pool blocks rather than errors.
-6. Add live restart/stop tests: start a dispatch, kill the service, restart,
-   confirm recovery marks it stopped and a new dispatch resumes remaining
-   claims; same for an evaluation stop mid-run.
-7. Add Playwright coverage for starting a dispatch from the dashboard,
-   stopping it, and the scoreboard reflecting a completed evaluation run
-   including a harder/even-harder set.
+6. [x] Add live restart/stop tests: start a dispatch, kill the service,
+   restart, confirm recovery marks it stopped and a new dispatch resumes
+   remaining claims; same for an evaluation stop mid-run.
+7. [x] Add Playwright coverage for starting a dispatch from the dashboard,
+   stopping it, and the scoreboard reflecting a completed evaluation run.
+   **Scope decision:** dropped the harder/even-harder portion of this item
+   along with item 4 above, for the same reason. The live dispatch coverage
+   (`e2e/dispatch.spec.ts`) runs a real bounded dispatch in-process against
+   `backend.demo_app`, extended with `agent.demo.demo_dispatch_runner`/
+   `demo_resume_dispatch_runner` (the stand-in model via the same
+   `llm_factory` injection point `agent/dispatcher.py` already exposed), so
+   it proves real claim decisions rather than a mocked response. The
+   stop/completed-scoreboard coverage (`e2e/scoreboard.spec.ts`) follows the
+   existing route-mocked convention already used by that file, since wiring
+   a live in-process evaluation runner would need injecting a new runner
+   seam into `backend/routes/evaluations.py` that nothing else in the plan
+   calls for.
 
 **Success criteria**
-- [ ] A stub-model test shows a transient (rate-limit/timeout) failure
+- [x] A stub-model test shows a transient (rate-limit/timeout) failure
       retries from checkpoint and an exhausted retry leaves the claim
       `in_progress`, not failed.
-- [ ] A test restarting the service with a `running` dispatch/evaluation
+- [x] A test restarting the service with a `running` dispatch/evaluation
       asserts both are marked stopped on startup.
-- [ ] Stopping an evaluation mid-run halts further claim launches within one
+- [x] Stopping an evaluation mid-run halts further claim launches within one
       poll interval; covered by a test using a slow stub worker.
-- [ ] `evals/harder/` and `evals/even_harder/` sets are seeded and
-      selectable; a test runs a tiny evaluation against each set.
-- [ ] A concurrency test confirms no more than 4 connections are open at
+- [dropped, invalid premise] ~~`evals/harder/` and `evals/even_harder/` sets
+      are seeded and selectable; a test runs a tiny evaluation against each
+      set.~~ See item 4 above.
+- [x] A concurrency test confirms no more than 4 connections are open at
       once under a dispatch with `max_concurrency` > 4.
-- [ ] Playwright coverage for start/stop dispatch and a completed evaluation
+- [x] Playwright coverage for start/stop dispatch and a completed evaluation
       passes locally against the demo stack.
-- [ ] `docs/STATUS.md`'s "needs restart/stop validation" caveat is removed
+- [x] `docs/STATUS.md`'s "needs restart/stop validation" caveat is removed
       and replaced with what's now verified.
-- [ ] `npm run check` passes.
+- [x] `npm run check` passes.
 
 ## Phase 4: Improvement/configuration gaps
 

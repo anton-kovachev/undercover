@@ -1,10 +1,12 @@
 """Model-free bounded dispatch of durable claim graphs."""
 
 import operator
+import time
 from collections.abc import Callable
 from typing import Annotated, Any, TypedDict, cast
 
 import httpx
+import openai
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
@@ -15,6 +17,21 @@ from agent.main import current_model
 
 MAX_CONCURRENCY = 25
 DEFAULT_CONCURRENCY = 5
+
+MAX_TRANSIENT_ATTEMPTS = 3
+TRANSIENT_BACKOFF_SECONDS = 0.5
+
+TRANSIENT_ERRORS = (
+    openai.RateLimitError,
+    openai.APITimeoutError,
+    TimeoutError,
+    httpx.TimeoutException,
+)
+
+
+def is_transient(error: Exception) -> bool:
+    """Tell a rate-limit or timeout from a problem worth giving up on sooner."""
+    return isinstance(error, TRANSIENT_ERRORS)
 
 
 class DispatchState(TypedDict):
@@ -97,6 +114,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
     api: BackendApi,
     llm_factory: Callable[[], BaseChatModel] = current_model,
     worker: ClaimWorker = durable_worker,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Any:  # noqa: ANN401
     """Build a model-free dispatcher graph with bounded fan-out."""
 
@@ -130,7 +148,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             for claim in state["claims"]
         ]
 
-    def process_claim(  # noqa: C901, PLR0912
+    def process_claim(  # noqa: C901, PLR0912, PLR0915
         state: dict[str, object],
     ) -> dict[str, object]:
         """Start or resume one claim and persist its run outcome."""
@@ -141,7 +159,9 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
         thread_id = str(claim.get("thread_id") or claim_id)
         run_id = str(state["run_id"])
         worker_api = api
-        try:
+
+        def run_once() -> str:
+            """Run the worker exactly once, resuming from its latest checkpoint."""
             run = worker_api.get_queue_run(run_id)
             if run.get("status", "running") != "running":
                 raise DispatchControlError(
@@ -163,7 +183,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
                     if current["status"] in {"paused", "cancelled"}:
                         raise DispatchControlError(current["status"])
 
-                reply = run_durable(
+                return run_durable(
                     worker_api,
                     claim_id,
                     thread_id,
@@ -171,8 +191,22 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
                     run_id=run_id,
                     control=control,
                 )
-            else:
-                reply = worker(worker_api, claim_id, thread_id, llm)
+            return worker(worker_api, claim_id, thread_id, llm)
+
+        try:
+            attempts = 0
+            while True:
+                try:
+                    reply = run_once()
+                except (DispatchControlError, BreakerOpenError):
+                    raise
+                except Exception as error:
+                    attempts += 1
+                    if is_transient(error) and attempts < MAX_TRANSIENT_ATTEMPTS:
+                        sleep(TRANSIENT_BACKOFF_SECONDS * attempts)
+                        continue
+                    raise
+                break
             worker_api.complete_run_claim(run_id, claim_id, reply)
             note_success(worker_api)
             result = "completed"
@@ -181,14 +215,27 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
         except BreakerOpenError:
             result = "deferred"
         except Exception as error:
-            current = worker_api.get_queue_run(run_id)
-            if current["status"] in {"paused", "cancelled"}:
-                result = str(current["status"])
+            if is_transient(error):
+                # Retries from the latest checkpoint are exhausted; leave the
+                # claim in progress rather than failed, and keep the rest of
+                # the dispatch running.
+                result = "in_progress"
             else:
-                reason = f"{type(error).__name__}: {error}"
-                worker_api.retry_run_claim(run_id, claim_id, reason)
-                note_failure(worker_api, run_id, claim_id, error)
-                result = "failed"
+                current = worker_api.get_queue_run(run_id)
+                if current["status"] in {"paused", "cancelled"}:
+                    result = str(current["status"])
+                else:
+                    try:
+                        reply = run_once()
+                    except Exception as retried_error:
+                        reason = f"{type(retried_error).__name__}: {retried_error}"
+                        worker_api.retry_run_claim(run_id, claim_id, reason)
+                        note_failure(worker_api, run_id, claim_id, retried_error)
+                        result = "failed"
+                    else:
+                        worker_api.complete_run_claim(run_id, claim_id, reply)
+                        note_success(worker_api)
+                        result = "completed"
         return {"results": [{"claim_id": claim_id, "status": result}]}
 
     builder = StateGraph(DispatchState)

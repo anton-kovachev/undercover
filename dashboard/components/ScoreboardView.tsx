@@ -29,6 +29,7 @@ export function ScoreboardView() {
   const [concurrency, setConcurrency] = useState(5);
   const [message, setMessage] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
   const { ask, dialog } = useConfirmDialog();
 
   if (error) {
@@ -51,6 +52,20 @@ export function ScoreboardView() {
       );
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function stopEvaluation(evaluationId: string) {
+    setMessage(null);
+    setStoppingId(evaluationId);
+    try {
+      await api.stopEvaluation(evaluationId, "Stopped by a handler");
+      setMessage(`Evaluation ${evaluationId} stopped.`);
+      reload();
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : "Could not stop");
+    } finally {
+      setStoppingId(null);
     }
   }
 
@@ -139,6 +154,7 @@ export function ScoreboardView() {
                 <th className="number">Decision accuracy</th>
                 <th className="number">Accuracy</th>
                 <th className="number">Mistake cost</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -161,6 +177,31 @@ export function ScoreboardView() {
                   </td>
                   <td className="number">
                     {money(evaluation.metrics.mistake_cost)}
+                  </td>
+                  <td>
+                    {evaluation.status === "running" ? (
+                      <button
+                        type="button"
+                        disabled={stoppingId === evaluation.evaluation_id}
+                        onClick={() => {
+                          ask(
+                            {
+                              title: "Stop this evaluation?",
+                              message:
+                                "Claims already in progress finish, but no new claims start. It gets no scores.",
+                              confirmLabel: "Stop evaluation",
+                            },
+                            () => {
+                              void stopEvaluation(evaluation.evaluation_id);
+                            },
+                          );
+                        }}
+                      >
+                        {stoppingId === evaluation.evaluation_id
+                          ? "Stopping..."
+                          : "Stop"}
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
               ))}

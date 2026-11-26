@@ -18,6 +18,7 @@ from backend.models import (
     EvaluationMetric,
     EvaluationStatus,
 )
+from backend.workflow import CONFLICT, WorkflowError
 
 logger = logging.getLogger(__name__)
 
@@ -275,6 +276,11 @@ class EvaluationRepository:
 
     def complete(self, evaluation_id: str) -> Evaluation:
         """Calculate and persist scoreboard measures for an evaluation."""
+        evaluation = self.get(evaluation_id)
+        if evaluation.status == EvaluationStatus.STOPPED:
+            # A handler's stop request won the race with this run finishing
+            # its last claim; leave it stopped rather than scoring it.
+            return evaluation
         rows = self._db.fetch_all(
             "SELECT ec.*, es.handler_decision, es.handler_payout "
             "FROM evaluation_claims ec JOIN evaluation_sets es "
@@ -326,8 +332,18 @@ class EvaluationRepository:
         return self.get(evaluation_id)
 
     def stop(self, evaluation_id: str, reason: str) -> Evaluation:
-        """Mark an evaluation stopped before it finished; it gets no scores."""
-        self.get(evaluation_id)
+        """Mark a running evaluation stopped before it finished; it gets no scores.
+
+        Idempotent so both a handler's request and the agent service's own
+        end-of-run report can call this without racing each other.
+        """
+        evaluation = self.get(evaluation_id)
+        if evaluation.status == EvaluationStatus.STOPPED:
+            return evaluation
+        if evaluation.status == EvaluationStatus.COMPLETED:
+            raise WorkflowError(
+                CONFLICT, f"Evaluation {evaluation_id} already completed"
+            )
         self._db.execute(
             "UPDATE evaluations SET status = ?, completed_at = ?, summary = ? "
             "WHERE evaluation_id = ?",

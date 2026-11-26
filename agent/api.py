@@ -208,6 +208,10 @@ class BackendApi:
         """Read an evaluation and its copies."""
         return self._request("GET", f"/api/evaluations/{evaluation_id}")
 
+    def list_evaluations(self) -> list[JsonObject]:
+        """List evaluations newest first."""
+        return self._request("GET", "/api/evaluations")
+
     def record_evaluation_result(
         self, evaluation_id: str, copy_claim_id: str, result: JsonObject
     ) -> None:

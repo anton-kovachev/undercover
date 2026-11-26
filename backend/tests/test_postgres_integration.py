@@ -79,3 +79,43 @@ def test_a_postgres_checkpointer_can_be_built_and_reused(
     first = _checkpointer()
     second = _checkpointer()
     assert first is second
+
+
+def test_the_shared_pool_blocks_rather_than_errors_past_its_budget(
+    postgres_db: Database,  # noqa: ARG001
+) -> None:
+    """More concurrent callers than the bounded pool size queue, never error."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    from backend.pg_pool import MAX_POOL_SIZE, get_pool  # noqa: PLC0415
+
+    pool = get_pool(DATABASE_URL, options="-c search_path=undercover")
+    concurrency = MAX_POOL_SIZE * 2
+    active = 0
+    peak = 0
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def hold_one_connection() -> None:
+        nonlocal active, peak
+        try:
+            with pool.connection() as conn:
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                conn.execute("SELECT 1")
+                time.sleep(0.05)
+                with lock:
+                    active -= 1
+        except Exception as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=hold_one_connection) for _ in range(concurrency)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert peak <= MAX_POOL_SIZE

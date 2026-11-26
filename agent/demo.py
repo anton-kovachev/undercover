@@ -8,7 +8,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
+from agent.api import BackendApi, backend_client
+from agent.dispatcher import dispatch, run_dispatch
 from agent.main import run
+from agent.standin import StandInModel
 
 DEMO_REASON = "Demo agent: the claim is approved for the amount claimed."
 DEMO_SECTION = "Demo"
@@ -74,3 +77,22 @@ def claimed_amount(messages: list[BaseMessage]) -> float:
 def demo_runner(claim_id: str, thread_id: str) -> None:
     """Run the agent on a claim with the scripted model."""
     run(claim_id, thread_id, DemoModel())
+
+
+def demo_dispatch_runner(concurrency: int) -> dict[str, object]:
+    """Run a bounded dispatch in-process with the scripted stand-in model.
+
+    Used in place of `backend.runner.start_dispatch` for the e2e demo app, so
+    Playwright can prove a real dispatch without an agent service or a model.
+    """
+    return dispatch(concurrency, llm_factory=StandInModel)
+
+
+def demo_resume_dispatch_runner(run_id: str, concurrency: int) -> dict[str, object]:
+    """Resume one persisted dispatch run in-process with the stand-in model."""
+    client = backend_client()
+    try:
+        api = BackendApi(client)
+        return run_dispatch(api, run_id, concurrency, llm_factory=StandInModel)
+    finally:
+        client.close()

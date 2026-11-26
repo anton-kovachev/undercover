@@ -113,6 +113,8 @@ export const api = {
       tiny,
       concurrency,
     }),
+  stopEvaluation: (id: string, reason: string) =>
+    post<Evaluation>(`/evaluations/${id}/stop`, { reason }),
   getRunActivity: (runId: string) =>
     request<HarnessActivity[]>(`/runs/${runId}/activity`),
   runAgent: (id: string) => post<RunStarted>(`/claims/${id}/run`),

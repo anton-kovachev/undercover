@@ -1,6 +1,6 @@
 """The backend with the scripted demo agent, for use without an API key."""
 
-from agent.demo import demo_runner
+from agent.demo import demo_dispatch_runner, demo_resume_dispatch_runner, demo_runner
 from backend.main import create_app
 from backend.settings import Environment, Settings
 
@@ -13,4 +13,6 @@ app = create_app(
         allow_sqlite=True,
     ),
     runner=demo_runner,
+    dispatch_runner=demo_dispatch_runner,
+    resume_dispatch_runner=demo_resume_dispatch_runner,
 )

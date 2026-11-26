@@ -136,7 +136,7 @@ def test_repeated_model_failures_open_the_breaker_and_pause_the_run() -> None:
 
     def failing(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
         del thread_id, model
-        raise TimeoutError(f"{claim_id} timed out")
+        raise ValueError(f"{claim_id} could not be decided")
 
     graph = build_dispatcher(
         cast(BackendApi, fake),
@@ -152,6 +152,64 @@ def test_repeated_model_failures_open_the_breaker_and_pause_the_run() -> None:
     assert fake.paused
     assert fake.activity == ["circuit_open"]
     assert len(fake.retries) == 2
+
+
+def test_a_non_transient_failure_is_retried_once_in_the_same_dispatch() -> None:
+    """A claim that fails goes back and is tried once more in the same dispatch."""
+    fake = BreakerApi()
+    attempts: dict[str, int] = {}
+
+    def flaky(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
+        del thread_id, model
+        attempts[claim_id] = attempts.get(claim_id, 0) + 1
+        if attempts[claim_id] == 1:
+            raise ValueError(f"{claim_id} failed on the first attempt")
+        return "decided on retry"
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=flaky,
+    )
+    result = graph.invoke(
+        {"run_id": "RUN-1", "concurrency": 1, "claims": [], "results": []},
+        config={"max_concurrency": 1},
+    )
+
+    assert {item["status"] for item in result["results"]} == {"completed"}
+    assert fake.retries == []
+    assert all(count == 2 for count in attempts.values())
+
+
+def test_a_transient_failure_retries_in_place_and_leaves_the_claim_in_progress() -> (
+    None
+):
+    """A rate-limited claim keeps the same attempt and never reaches 'failed'."""
+    fake = BreakerApi()
+    attempts: dict[str, int] = {}
+
+    def rate_limited(
+        _: BackendApi, claim_id: str, thread_id: str, model: object
+    ) -> str:
+        del thread_id, model
+        attempts[claim_id] = attempts.get(claim_id, 0) + 1
+        raise TimeoutError(f"{claim_id} timed out")
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=rate_limited,
+        sleep=lambda _: None,
+    )
+    result = graph.invoke(
+        {"run_id": "RUN-1", "concurrency": 2, "claims": [], "results": []},
+        config={"max_concurrency": 2},
+    )
+
+    assert {item["status"] for item in result["results"]} == {"in_progress"}
+    assert fake.retries == []
+    assert fake.state == "closed"
+    assert all(count == 3 for count in attempts.values())
 
 
 def test_an_open_breaker_defers_claims_without_starting_them() -> None:

@@ -73,3 +73,89 @@ def test_dispatch_rejects_a_paused_persisted_run(
 
     with pytest.raises(HTTPException, match="paused"):
         service.dispatch(service.DispatchRequest(concurrency=2))
+
+
+class RecoveryApi:
+    """Backend API stand-in for startup recovery tests."""
+
+    def __init__(
+        self,
+        current: dict[str, Any] | None,
+        evaluations: list[dict[str, Any]],
+    ) -> None:
+        self.current = current
+        self.evaluations = evaluations
+        self.paused_runs: list[str] = []
+        self.stopped_evaluations: list[tuple[str, str]] = []
+
+    def get_current_queue_run(self) -> dict[str, Any] | None:
+        return self.current
+
+    def pause_queue_run(self, run_id: str) -> dict[str, Any]:
+        self.paused_runs.append(run_id)
+        return {}
+
+    def list_evaluations(self) -> list[dict[str, Any]]:
+        return self.evaluations
+
+    def stop_evaluation(self, evaluation_id: str, reason: str) -> dict[str, Any]:
+        self.stopped_evaluations.append((evaluation_id, reason))
+        return {}
+
+
+def test_recover_dispatches_pauses_a_running_run_and_stops_open_evaluations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = RecoveryApi(
+        current={"run_id": "RUN-OLD", "status": "running"},
+        evaluations=[
+            {"evaluation_id": "EVAL-1", "status": "running"},
+            {"evaluation_id": "EVAL-2", "status": "planned"},
+            {"evaluation_id": "EVAL-3", "status": "completed"},
+        ],
+    )
+    monkeypatch.setattr(service, "backend_client", FakeClient)
+    monkeypatch.setattr(service, "BackendApi", lambda _: api)
+
+    service._recover_dispatches()
+
+    assert api.paused_runs == ["RUN-OLD"]
+    assert {evaluation_id for evaluation_id, _ in api.stopped_evaluations} == {
+        "EVAL-1",
+        "EVAL-2",
+    }
+
+
+def test_recover_dispatches_leaves_a_paused_run_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = RecoveryApi(current={"run_id": "RUN-OLD", "status": "paused"}, evaluations=[])
+    monkeypatch.setattr(service, "backend_client", FakeClient)
+    monkeypatch.setattr(service, "BackendApi", lambda _: api)
+
+    service._recover_dispatches()
+
+    assert api.paused_runs == []
+
+
+class StatusApi:
+    """Backend API stand-in reporting a fixed evaluation status."""
+
+    def __init__(self, status: str) -> None:
+        self.status = status
+
+    def get_evaluation(self, evaluation_id: str) -> dict[str, Any]:
+        del evaluation_id
+        return {"status": self.status}
+
+
+def test_evaluation_should_stop_once_no_longer_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service, "backend_client", FakeClient)
+
+    monkeypatch.setattr(service, "BackendApi", lambda _: StatusApi("running"))
+    assert service._evaluation_should_stop("EVAL-1") is False
+
+    monkeypatch.setattr(service, "BackendApi", lambda _: StatusApi("stopped"))
+    assert service._evaluation_should_stop("EVAL-1") is True

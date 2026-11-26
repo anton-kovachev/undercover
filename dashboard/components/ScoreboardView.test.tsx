@@ -70,3 +70,58 @@ it("defaults to the tiny evaluation set and can be cancelled", async () => {
     false,
   );
 });
+
+const runningEvaluation = {
+  evaluation_id: "EVL-1",
+  set_label: "evaluation",
+  concurrency: 5,
+  model: "stub",
+  reasoning_effort: "default",
+  status: "running",
+  created_at: "2024-01-01T00:00:00Z",
+  started_at: "2024-01-01T00:00:00Z",
+  completed_at: null,
+  summary: null,
+  metrics: {
+    decision_accuracy: null,
+    accuracy: null,
+    mistake_cost: null,
+    straight_through_rate: null,
+    model_cost_per_claim: null,
+    time_per_claim: null,
+    whole_run_time: null,
+    average_grade: null,
+    grade_coverage: 0,
+    judge_cost: 0,
+  },
+  claims: [],
+  configuration_version: 1,
+};
+
+it("stops a running evaluation after confirmation", async () => {
+  const fetchMock = stubFetch({
+    "GET /api/evaluations": [runningEvaluation],
+    "POST /api/evaluations/EVL-1/stop": {
+      ...runningEvaluation,
+      status: "stopped",
+    },
+  });
+  render(<ScoreboardView />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Stop evaluation" }),
+  );
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/evaluations/EVL-1/stop",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ reason: "Stopped by a handler" }),
+      }),
+    );
+  });
+  expect(await screen.findByText("Evaluation EVL-1 stopped.")).toBeDefined();
+});

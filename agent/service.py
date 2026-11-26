@@ -83,6 +83,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("DATABASE_URL is required for the durable agent service.")
     if os.getenv("DURABLE_CHECKPOINTER") != "memory":
         _improver_pool.submit(_recover_rounds)
+        _dispatch_pool.submit(_recover_dispatches)
     yield
 
 
@@ -296,12 +297,43 @@ def evaluation(request: EvaluationRequest) -> dict[str, str]:
 
     def execute() -> None:
         try:
-            execute_evaluation(evaluation_id, lambda: False)
+            execute_evaluation(
+                evaluation_id, lambda: _evaluation_should_stop(evaluation_id)
+            )
         finally:
             _dispatch_lock.release()
 
     _dispatch_pool.submit(execute)
     return {"status": "started", "evaluation_id": evaluation_id}
+
+
+def _evaluation_should_stop(evaluation_id: str) -> bool:
+    """Stop launching new claims once a handler or restart has stopped the run."""
+    client = backend_client()
+    try:
+        record = BackendApi(client).get_evaluation(evaluation_id)
+        return record["status"] != "running"
+    finally:
+        client.close()
+
+
+def _recover_dispatches() -> None:
+    """After a restart, pause any dispatch and stop any evaluation left running."""
+    client = backend_client()
+    try:
+        api = BackendApi(client)
+        current = api.get_current_queue_run()
+        if current and current["status"] == "running":
+            api.pause_queue_run(str(current["run_id"]))
+        for evaluation in api.list_evaluations():
+            if evaluation["status"] in {"planned", "running"}:
+                api.stop_evaluation(
+                    str(evaluation["evaluation_id"]), "Interrupted by a restart"
+                )
+    except Exception:  # noqa: BLE001, S110
+        pass
+    finally:
+        client.close()
 
 
 def _saver() -> object:
