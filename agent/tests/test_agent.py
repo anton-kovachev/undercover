@@ -207,11 +207,9 @@ def test_a_failure_is_logged_and_raised(
         main.run("CLM-1007", "t6", Broken(messages=iter([])), http(client), 0)
     result = claim(client, "CLM-1007")
     assert result["status"] == "error"
-    expected_error = "".join(
-        [
-            "The agent failed while processing claim CLM-1007: ",
-            "RuntimeError: model down",
-        ]
+    expected_error = (
+        "The agent could not finish claim CLM-1007 automatically. "
+        "A handler should review and retry."
     )
     assert result["error_reason"] == expected_error
     assert "error" in kinds(client, "CLM-1007")
@@ -241,7 +239,7 @@ def test_tools_are_retried_on_network_errors(client: TestClient) -> None:
     failures = {"left": 1}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/policy-wording") and failures["left"]:
+        if request.url.path.endswith("/1-your-plan") and failures["left"]:
             failures["left"] -= 1
             raise httpx.ConnectError("flaky")
         real = client.request(
@@ -255,7 +253,10 @@ def test_tools_are_retried_on_network_errors(client: TestClient) -> None:
     flaky = httpx.Client(
         transport=httpx.MockTransport(handler), base_url="http://testserver"
     )
-    llm = stub(call("get_policy_wording"), AIMessage(content="Read it."))
+    llm = stub(
+        call("get_knowledge_section", source="wording", section_id="1-your-plan"),
+        AIMessage(content="Read it."),
+    )
     assert main.run("CLM-1008", "t7", llm, flaky, 0) == "Read it."
     assert failures["left"] == 0
 
@@ -269,7 +270,7 @@ def test_calculate_is_arithmetic_only() -> None:
 def test_model_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("MODEL_NAME", raising=False)
-    assert main.model().model_name == "openai/gpt-6-luna"
+    assert main.model().model_name == "deepseek/deepseek-v4.1-flash"
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert main.model().model_name == "openrouter/free"
 

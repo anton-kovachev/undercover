@@ -1,6 +1,7 @@
 """Persistence and scheduling rules for queue harness runs."""
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from backend.claims import ClaimRepository, now
@@ -22,9 +23,17 @@ MAX_AUTOMATIC_FAILURES = 2
 class HarnessRepository:
     """Stores queue runs, their to-do lists and observable activity."""
 
-    def __init__(self, db: Database, claims: ClaimRepository) -> None:
+    def __init__(
+        self,
+        db: Database,
+        claims: ClaimRepository,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_automatic_failures: int = MAX_AUTOMATIC_FAILURES,
+    ) -> None:
         self._db = db
         self._claims = claims
+        self._clock = clock
+        self._max_automatic_failures = max_automatic_failures
 
     def start(self, claim_cap: int) -> HarnessRun:
         """Create one active run with up to the requested eligible claims."""
@@ -85,7 +94,7 @@ class HarnessRepository:
             "claims.status, claims.submitted_on, claims.thread_id "
             "FROM claims LEFT JOIN claim_harness "
             "ON claims.claim_id = claim_harness.claim_id "
-            "WHERE claims.status IN ('waiting', 'in_progress') "
+            "WHERE claims.status = 'waiting' "
             "AND NOT EXISTS (SELECT 1 FROM evaluation_claims "
             "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
             "AND COALESCE(claim_harness.retry_disabled, 0) = 0 "
@@ -169,12 +178,12 @@ class HarnessRepository:
                 (claim_id,),
             )
             attempts = (int(row["attempt_count"]) if row else 0) + 1
-            if attempts >= MAX_AUTOMATIC_FAILURES:
+            if attempts >= self._max_automatic_failures:
                 self._leave_for_handler(run_id, claim_id, reason, attempts)
                 return
-            next_attempt = (
-                datetime.now(UTC) + timedelta(minutes=2**attempts)
-            ).isoformat(timespec="seconds")
+            next_attempt = (self._clock() + timedelta(minutes=2**attempts)).isoformat(
+                timespec="seconds"
+            )
             self._db.execute(
                 "INSERT INTO claim_harness "
                 "(claim_id, attempt_count, next_attempt_at, retry_disabled, "
@@ -208,8 +217,13 @@ class HarnessRepository:
         """Persist the final handler summary once no work remains in progress."""
         with self._db.transaction():
             run = self.get(run_id)
-            if any(todo.status is TodoStatus.IN_PROGRESS for todo in run.todos):
-                raise WorkflowError(CONFLICT, "The run still has claims in progress")
+            if any(
+                todo.status in (TodoStatus.IN_PROGRESS, TodoStatus.TO_DO)
+                for todo in run.todos
+            ):
+                raise WorkflowError(
+                    CONFLICT, "The run still has unprocessed or in-progress claims"
+                )
             timestamp = now()
             self._db.execute(
                 "UPDATE harness_runs SET status = ?, summary = ?, updated_at = ? "

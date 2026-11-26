@@ -1,5 +1,6 @@
 """The UnderCover Agent."""
 
+import logging
 import os
 import time
 import uuid
@@ -23,8 +24,10 @@ from agent.tracing import start_trace
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 DEFAULT_AGENT_RUNTIME = "langchain"
 OLLAMA_RUNTIME = "ollama"
 DEFAULT_OLLAMA_MODEL = "gemma3:1b"
@@ -154,9 +157,10 @@ def run_with_api(  # noqa: PLR0913, PLR0917
         trace.event("claim_completed", {"reply": result})
     except Exception as error:
         trace.event("claim_failed", {"error": str(error)})
+        logger.exception("The agent failed while processing claim %s", claim_id)
         description = (
-            f"The agent failed while processing claim {claim_id}: "
-            f"{type(error).__name__}: {error}"
+            f"The agent could not finish claim {claim_id} automatically. "
+            "A handler should review and retry."
         )
         api.mark_claim_error(claim_id, description)
         raise
@@ -191,7 +195,7 @@ def run_with_langchain(  # noqa: PLR0913, PLR0917
     """Run the LangChain agent over a claim."""
     agent = create_agent(
         llm,
-        tools=build_tools(api),
+        tools=build_tools(api, claim_id),
         system_prompt=api.get_instructions(),
         middleware=build_middleware(
             api, claim_id, api.get_approval_limit(), retry_delay
@@ -275,7 +279,7 @@ def run_ollama_tool(
 
 def run_with_ollama(api: BackendApi, claim_id: str, retry_delay: float) -> str:
     """Run the Ollama chat agent over a claim."""
-    tools = {tool.name: tool for tool in build_tools(api)}
+    tools = {tool.name: tool for tool in build_tools(api, claim_id)}
     messages: list[Any] = [
         {"role": "system", "content": api.get_instructions()},
         {"role": "user", "content": f"Decide claim {claim_id}."},

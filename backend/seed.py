@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from backend.claims import ClaimRepository, EventRepository
+from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.configuration import ConfigurationRepository, load_models, load_settings
 from backend.database import Database, Record
 from backend.evaluations import EvaluationRepository
@@ -48,7 +48,7 @@ def seed(db: Database, data_dir: Path) -> None:
         load_models(data_dir),
         load_settings(data_dir),
     )
-    claims = ClaimRepository(db, EventRepository(db))
+    claims = ClaimRepository(db, EventRepository(db), SourceRepository(db))
     claim_records: list[Record] = _read(data_dir, "claims.json")
     for claim in claim_records:
         claims.add_if_missing(claim)

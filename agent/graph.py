@@ -1,5 +1,6 @@
 """The durable LangGraph claim worker."""
 
+import contextlib
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,11 +18,22 @@ from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 
 from agent.api import BackendApi
+from agent.middleware import clip, reasoning
 from agent.tools import build_durable_tools
 
 MODEL_CALL_LIMIT = 30
 _memory_saver = MemorySaver()
 _postgres_savers: dict[str, PostgresSaver] = {}
+
+
+def _record_activity(
+    api: BackendApi, claim_id: str, run_id: str | None, kind: str, message: str
+) -> None:
+    """Log a claim event and, inside a run, the correlated run activity too."""
+    api.record_event(claim_id, kind, message)
+    if run_id is not None:
+        with contextlib.suppress(Exception):
+            api.record_run_activity(run_id, claim_id, kind, message)
 
 
 class DispatchControlError(Exception):
@@ -94,9 +106,10 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     run_id: str | None = None,
     evaluation_id: str | None = None,
     control: Callable[[], None] | None = None,
+    claim_id: str | None = None,
 ) -> Any:
     """Build a durable claim graph for one backend client."""
-    tools = build_durable_tools(api)
+    tools = build_durable_tools(api, claim_id)
     model_with_tools = llm.bind_tools(tools)
 
     def agent(state: ClaimState) -> dict[str, object]:
@@ -136,6 +149,15 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
                     "completed_at": now,
                     "attempt": 1,
                 }
+            )
+        if getattr(response, "text", None):
+            _record_activity(
+                api, state["claim_id"], run_id, "agent_message", clip(response.text)
+            )
+        trace = reasoning(response)
+        if trace is not None:
+            _record_activity(
+                api, state["claim_id"], run_id, "agent_reasoning", clip(trace)
             )
         return {
             "messages": [response],
@@ -209,9 +231,36 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         text = getattr(messages[-1], "text", "") if messages else ""
         return {"final_reply": text or "The claim decision was recorded."}
 
+    tool_node = ToolNode(tools)
+
+    def logged_tools(state: ClaimState) -> dict[str, object]:
+        """Run the pending tool calls, logging each call and its result."""
+        messages = state.get("messages", [])
+        last = messages[-1] if messages else None
+        for call in getattr(last, "tool_calls", None) or []:
+            _record_activity(
+                api,
+                state["claim_id"],
+                run_id,
+                "tool_call",
+                clip(f"{call['name']}({call['args']})"),
+            )
+        result = tool_node.invoke(state)
+        for message in result.get("messages", []):
+            _record_activity(
+                api,
+                state["claim_id"],
+                run_id,
+                "tool_result",
+                clip(
+                    f"{getattr(message, 'name', '?')}: {getattr(message, 'text', '')}"
+                ),
+            )
+        return result
+
     builder = StateGraph(ClaimState)
     builder.add_node("agent", agent)
-    builder.add_node("tools", ToolNode(tools))
+    builder.add_node("tools", logged_tools)
     builder.add_node("approval", approval)
     builder.add_node("pay", pay)
     builder.add_node("done", done)
@@ -247,7 +296,7 @@ def run_durable(  # noqa: PLR0913, PLR0917
     control: Callable[[], None] | None = None,
 ) -> str:
     """Run or resume one durable claim thread."""
-    graph = build_graph(api, llm, thread_id, run_id, evaluation_id, control)
+    graph = build_graph(api, llm, thread_id, run_id, evaluation_id, control, claim_id)
     config = {"configurable": {"thread_id": thread_id}}
     checkpoint = graph.get_state(config)
     started = datetime.now(UTC)
@@ -301,10 +350,15 @@ def run_durable(  # noqa: PLR0913, PLR0917
             "waiting_for_sign_off",
             datetime.now(UTC).isoformat(timespec="seconds"),
         )
+        _record_activity(
+            api, claim_id, run_id, "outcome", "Waiting for handler sign-off."
+        )
         return "Waiting for handler sign-off."
     api.record_recovery(
         claim_id,
         "completed",
         datetime.now(UTC).isoformat(timespec="seconds"),
     )
-    return str(result.get("final_reply", "The claim run completed."))
+    final_reply = str(result.get("final_reply", "The claim run completed."))
+    _record_activity(api, claim_id, run_id, "outcome", clip(final_reply))
+    return final_reply

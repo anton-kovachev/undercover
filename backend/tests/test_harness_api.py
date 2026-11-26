@@ -1,5 +1,6 @@
 """Tests for persisted harness runs and their visible activity."""
 
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
@@ -8,6 +9,12 @@ from langchain_core.language_models import BaseChatModel
 
 from agent.api import BackendApi
 from agent.queue import work_queue
+from backend.claims import ClaimRepository, EventRepository, SourceRepository
+from backend.database import Database
+from backend.harness import HarnessRepository
+from backend.seed import seed
+from backend.settings import DATA_DIR
+from backend.workflow import WorkflowError
 
 
 def start(client: TestClient, cap: int = 5) -> dict[str, object]:
@@ -138,3 +145,83 @@ def test_a_run_records_the_configuration_version_it_started_with(
     """The run keeps the version in force when it began."""
     run = start(client, 1)
     assert run["configuration_version"] == 1
+
+
+def _harness(
+    db: Database, clock: Any = None, max_failures: int | None = None
+) -> HarnessRepository:
+    events = EventRepository(db)
+    sources = SourceRepository(db)
+    claims = ClaimRepository(db, events, sources)
+    kwargs: dict[str, Any] = {}
+    if clock is not None:
+        kwargs["clock"] = clock
+    if max_failures is not None:
+        kwargs["max_automatic_failures"] = max_failures
+    return HarnessRepository(db, claims, **kwargs)
+
+
+def test_available_claims_excludes_in_progress_work() -> None:
+    """A claim already being worked cannot be picked up again as available work."""
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    db.execute("UPDATE claims SET status = 'in_progress' WHERE claim_id = 'CLM-1001'")
+    harness = _harness(db)
+
+    available = {claim.claim_id for claim in harness.available_claims()}
+
+    assert "CLM-1001" not in available
+    db.close()
+
+
+def test_retry_uses_the_injected_clock_for_its_backoff() -> None:
+    """The next attempt time is computed from the injectable clock, not wall time."""
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    frozen = datetime(2030, 1, 1, tzinfo=UTC)
+    harness = _harness(db, clock=lambda: frozen)
+    run = harness.start(1)
+    claim_id = run.todos[0].claim_id
+    harness.begin_claim(run.run_id, claim_id)
+
+    harness.retry_claim(run.run_id, claim_id, "Timed out")
+
+    row = db.fetch_one(
+        "SELECT next_attempt_at FROM claim_harness WHERE claim_id = ?", (claim_id,)
+    )
+    assert row is not None
+    assert row["next_attempt_at"].startswith("2030-01-01T00:02:00")
+    db.close()
+
+
+def test_retry_leaves_claim_for_handler_once_max_failures_reached() -> None:
+    """A configurable failure threshold stops automatic retries."""
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    harness = _harness(db, max_failures=1)
+    run = harness.start(1)
+    claim_id = run.todos[0].claim_id
+    harness.begin_claim(run.run_id, claim_id)
+
+    harness.retry_claim(run.run_id, claim_id, "Timed out")
+
+    todo = harness.todos(run.run_id)[0]
+    assert todo.status.value == "left_for_handler"
+    db.close()
+
+
+def test_complete_rejects_a_run_with_unprocessed_to_do_items() -> None:
+    """A run cannot be completed while claims are still waiting to be worked."""
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    harness = _harness(db)
+    run = harness.start(2)
+
+    try:
+        harness.complete(run.run_id, "Done")
+        raised = False
+    except WorkflowError:
+        raised = True
+
+    assert raised
+    db.close()

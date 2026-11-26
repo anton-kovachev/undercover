@@ -1,9 +1,9 @@
 "use client";
 
 import { api } from "../lib/api";
-import type { BreakerState } from "../lib/types";
+import type { BreakerState, HarnessRun } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useConfirmDialog } from "./useConfirmDialog";
 
 const TODO_LABELS = {
@@ -22,6 +22,8 @@ const DEPENDENCY_LABELS = {
 const keepWatchingBreakers = (breakers: BreakerState[]) =>
   breakers.some((breaker) => breaker.state !== "closed");
 
+const keepRunPolling = (current: HarnessRun) => current.status === "running";
+
 function breakerOutlook(breaker: BreakerState): string {
   if (breaker.state === "half_open") {
     return "; the agent is testing it with one claim.";
@@ -32,6 +34,89 @@ function breakerOutlook(breaker: BreakerState): string {
   return ".";
 }
 
+function RunControls({
+  run,
+  busy,
+  act,
+  ask,
+}: Readonly<{
+  run: HarnessRun;
+  busy: boolean;
+  act: (action: () => Promise<unknown>) => Promise<void>;
+  ask: ReturnType<typeof useConfirmDialog>["ask"];
+}>) {
+  const cancelButton = (
+    <button
+      className="secondary"
+      disabled={busy}
+      onClick={() => {
+        ask(
+          {
+            title: "Cancel the run?",
+            message: "The run stops and no more claims are started.",
+            confirmLabel: "Cancel run",
+          },
+          () => void act(() => api.cancelRun(run.run_id)),
+        );
+      }}
+      type="button"
+    >
+      {busy ? "Cancelling..." : "Cancel run"}
+    </button>
+  );
+
+  if (run.status === "running") {
+    return (
+      <div className="run-controls">
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            ask(
+              {
+                title: "Pause the run?",
+                message:
+                  "Claims already in progress finish; no new claims start until you resume.",
+                confirmLabel: "Pause run",
+              },
+              () => void act(() => api.pauseRun(run.run_id)),
+            );
+          }}
+          type="button"
+        >
+          {busy ? "Pausing..." : "Pause run"}
+        </button>
+        {cancelButton}
+      </div>
+    );
+  }
+  if (run.status === "paused") {
+    return (
+      <div className="run-controls">
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => {
+            ask(
+              {
+                title: "Resume the run?",
+                message: `The agent continues with up to ${String(run.claim_cap)} claims at a time.`,
+                confirmLabel: "Resume run",
+              },
+              () => void act(() => api.resumeRun(run.run_id, run.claim_cap)),
+            );
+          }}
+          type="button"
+        >
+          {busy ? "Resuming..." : "Resume run"}
+        </button>
+        {cancelButton}
+      </div>
+    );
+  }
+  return null;
+}
+
 export function HarnessRunView() {
   const { data: breakers } = useFetch(api.listBreakers, keepWatchingBreakers);
   const tripped = (breakers ?? []).filter((item) => item.state !== "closed");
@@ -39,7 +124,15 @@ export function HarnessRunView() {
     data: run,
     error,
     reload,
-  } = useFetch(api.getCurrentRun, (current) => current.status === "running");
+  } = useFetch(api.getCurrentRun, keepRunPolling);
+  const runId = run?.run_id;
+  const runIsActive = run?.status === "running";
+  const loadActivity = useCallback(
+    () => (runId ? api.getRunActivity(runId) : Promise.resolve([])),
+    [runId],
+  );
+  const keepActivityPolling = useCallback(() => runIsActive, [runIsActive]);
+  const { data: activity } = useFetch(loadActivity, keepActivityPolling);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const { ask, dialog } = useConfirmDialog();
@@ -90,84 +183,7 @@ export function HarnessRunView() {
             {breaker.reason && ` Last error: ${breaker.reason}`}
           </p>
         ))}
-        {run.status === "running" && (
-          <div className="run-controls">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                ask(
-                  {
-                    title: "Pause the run?",
-                    message:
-                      "Claims already in progress finish; no new claims start until you resume.",
-                    confirmLabel: "Pause run",
-                  },
-                  () => void act(() => api.pauseRun(run.run_id)),
-                );
-              }}
-              type="button"
-            >
-              {busy ? "Pausing..." : "Pause run"}
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                ask(
-                  {
-                    title: "Cancel the run?",
-                    message: "The run stops and no more claims are started.",
-                    confirmLabel: "Cancel run",
-                  },
-                  () => void act(() => api.cancelRun(run.run_id)),
-                );
-              }}
-              type="button"
-            >
-              {busy ? "Cancelling..." : "Cancel run"}
-            </button>
-          </div>
-        )}
-        {run.status === "paused" && (
-          <div className="run-controls">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => {
-                ask(
-                  {
-                    title: "Resume the run?",
-                    message: `The agent continues with up to ${String(run.claim_cap)} claims at a time.`,
-                    confirmLabel: "Resume run",
-                  },
-                  () =>
-                    void act(() => api.resumeRun(run.run_id, run.claim_cap)),
-                );
-              }}
-              type="button"
-            >
-              {busy ? "Resuming..." : "Resume run"}
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                ask(
-                  {
-                    title: "Cancel the run?",
-                    message: "The run stops and no more claims are started.",
-                    confirmLabel: "Cancel run",
-                  },
-                  () => void act(() => api.cancelRun(run.run_id)),
-                );
-              }}
-              type="button"
-            >
-              {busy ? "Cancelling..." : "Cancel run"}
-            </button>
-          </div>
-        )}
+        <RunControls act={act} ask={ask} busy={busy} run={run} />
         {actionError && <p role="alert">{actionError}</p>}
         {dialog}
         <ol className="run-todos">
@@ -190,6 +206,22 @@ export function HarnessRunView() {
             </li>
           ))}
         </ol>
+        {activity && activity.length > 0 && (
+          <details className="run-activity">
+            <summary>Run activity</summary>
+            <ol>
+              {activity.map((entry) => (
+                <li key={entry.activity_id}>
+                  <span className="run-activity-source">{entry.source}</span>
+                  {entry.claim_id && (
+                    <a href={`/claims/${entry.claim_id}`}>{entry.claim_id}</a>
+                  )}
+                  <span>{entry.message}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
       </div>
     </details>
   );

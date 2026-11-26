@@ -106,6 +106,29 @@ it("shows an error reason and retries a failed claim", async () => {
   expect(screen.getByText("The inference provider timed out.")).toBeDefined();
 });
 
+it("shows the policy and manual sections the agent read for a claim", async () => {
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1001": {
+      ...fullClaim(waitingClaim),
+      sources: [
+        {
+          source_id: 1,
+          claim_id: "CLM-1001",
+          source: "wording",
+          section_id: "3-trip-delay",
+          title: "3. Trip Delay",
+          created_at: "2026-03-01T10:00:00Z",
+        },
+      ],
+    },
+  });
+  render(<ClaimView claimId="CLM-1001" />);
+  expect(await screen.findByText("Sources read")).toBeDefined();
+  expect(screen.getByText("3. Trip Delay")).toBeDefined();
+  expect(screen.getByText("(Policy wording)")).toBeDefined();
+});
+
 it("signs off and pays a claim waiting for sign-off", async () => {
   const fetchMock = stubFetch({
     ...reference,

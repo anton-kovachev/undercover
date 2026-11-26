@@ -6,7 +6,7 @@ from fastapi import Depends, Request
 
 from backend.auth import AuthenticatedHandler, get_current_handler
 from backend.breaker import BreakerRepository
-from backend.claims import ClaimRepository, EventRepository
+from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.configuration import ConfigurationRepository
 from backend.database import Database
 from backend.evaluations import EvaluationRepository
@@ -39,9 +39,19 @@ def get_events(db: DatabaseDep) -> EventRepository:
 EventsDep = Annotated[EventRepository, Depends(get_events)]
 
 
-def get_claims(db: DatabaseDep, events: EventsDep) -> ClaimRepository:
+def get_sources(db: DatabaseDep) -> SourceRepository:
+    """Return the claim-source repository."""
+    return SourceRepository(db)
+
+
+SourcesDep = Annotated[SourceRepository, Depends(get_sources)]
+
+
+def get_claims(
+    db: DatabaseDep, events: EventsDep, sources: SourcesDep
+) -> ClaimRepository:
     """Return the claim repository."""
-    return ClaimRepository(db, events)
+    return ClaimRepository(db, events, sources)
 
 
 ClaimsDep = Annotated[ClaimRepository, Depends(get_claims)]

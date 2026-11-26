@@ -104,7 +104,7 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 - **Tracing** (`agent/tracing.py`): optional Langfuse tracing for a claim thread, including resumed work.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
-- **Models**: by default the agent uses LangChain with `openai/gpt-6-luna` through OpenRouter. Set `MODEL_NAME` to use another OpenRouter model, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
+- **Models**: claim runs dispatched through the agent service use the current configuration version's model (`openai/gpt-6-luna` and low reasoning effort by default, changeable through `/configuration` and the improver). The standalone CLI queue (`uv run -m agent.worker`) and the improver's own calls use `agent/main.py`'s `DEFAULT_MODEL`, `deepseek/deepseek-v4.1-flash` at low reasoning effort. Either path, setting `MODEL_NAME` overrides the model entirely, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
 - **Demo mode**: `agent/demo.py` is a scripted model that approves each claim for the amount claimed and then tries to pay. It needs no API key and is what the end-to-end tests use.
 
 ### The dashboard
@@ -126,7 +126,7 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing credentials                       | none                                        |
 | `LOG_LEVEL`                                   | Backend log level                                           | `DEBUG`, `INFO` or `WARNING` by environment |
 | `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent           | none                                        |
-| `MODEL_NAME`                                  | Overrides the agent's model                                 | `openai/gpt-6-luna`                         |
+| `MODEL_NAME`                                  | Overrides the agent's model everywhere                      | none; configuration version/`deepseek/deepseek-v4.1-flash` |
 | `AGENT_RUNTIME`                               | Agent runtime: `langchain` or `ollama`                      | `langchain`                                 |
 | `OLLAMA_MODEL`                                | Ollama model when `AGENT_RUNTIME=ollama`                    | `gemma3:1b`                                 |
 

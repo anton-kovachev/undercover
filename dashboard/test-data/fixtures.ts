@@ -69,6 +69,7 @@ export function fullClaim(summary: ClaimSummary): Claim {
     paid_amount: null,
     paid_at: null,
     error_reason: summary.error_reason,
+    sources: [],
     events: [
       {
         event_id: 1,

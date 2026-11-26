@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 // The tests share one database and run in order, each on its own claims.
+const BACKEND = "http://127.0.0.1:8100";
 
 test("the dashboard shows the backend is up", async ({ page }) => {
   await page.goto("/");
@@ -78,4 +79,111 @@ test("light mode uses the light surface colors", async ({ page }) => {
     () => getComputedStyle(document.body).backgroundColor,
   );
   expect(background).toBe("rgb(240, 244, 245)");
+});
+
+test("a capped queue run shows its to-do list and recorded activity", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post(`${BACKEND}/api/runs`, {
+    data: { claim_cap: 2 },
+  });
+  expect(started.ok()).toBe(true);
+  const run = (await started.json()) as {
+    run_id: string;
+    todos: { claim_id: string }[];
+  };
+  expect(run.todos).toHaveLength(2);
+
+  await request.post(`${BACKEND}/api/runs/${run.run_id}/activity`, {
+    data: {
+      claim_id: run.todos[0].claim_id,
+      source: "claim_worker",
+      kind: "tool_call",
+      message: "Searching the policy wording.",
+    },
+  });
+
+  await page.goto("/");
+  await expect(page.getByText("Working up to 2 claims.")).toBeVisible();
+  for (const todo of run.todos) {
+    await expect(
+      page.getByRole("link", { name: todo.claim_id }).first(),
+    ).toBeVisible();
+  }
+  await page.getByText("Run activity").click();
+  await expect(page.getByText("Searching the policy wording.")).toBeVisible();
+
+  await request.post(`${BACKEND}/api/runs/${run.run_id}/cancel`);
+});
+
+test("a retried claim returns to the queue with its retry reason", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post(`${BACKEND}/api/runs`, {
+    data: { claim_cap: 1 },
+  });
+  const run = (await started.json()) as {
+    run_id: string;
+    todos: { claim_id: string }[];
+  };
+  const claimId = run.todos[0].claim_id;
+
+  await request.post(
+    `${BACKEND}/api/runs/${run.run_id}/claims/${claimId}/start`,
+  );
+  await request.post(
+    `${BACKEND}/api/runs/${run.run_id}/claims/${claimId}/retry`,
+    { data: { reason: "The inference provider timed out." } },
+  );
+
+  await page.goto("/");
+  await expect(page.getByText(/Retry scheduled/)).toBeVisible();
+
+  await request.post(`${BACKEND}/api/runs/${run.run_id}/cancel`);
+});
+
+test("sources the agent reads for a claim appear on its page", async ({
+  page,
+  request,
+}) => {
+  const recorded = await request.post(
+    `${BACKEND}/api/claims/CLM-1010/sources`,
+    {
+      data: {
+        source: "wording",
+        section_id: "3-trip-delay",
+        title: "3. Trip Delay",
+      },
+    },
+  );
+  expect(recorded.ok()).toBe(true);
+
+  await page.goto("/claims/CLM-1010");
+  await expect(page.getByText("Sources read")).toBeVisible();
+  await expect(page.getByText("3. Trip Delay")).toBeVisible();
+});
+
+test("an open circuit breaker pauses new work with a plain-language notice", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post(`${BACKEND}/api/runs`, {
+    data: { claim_cap: 1 },
+  });
+  const run = (await started.json()) as { run_id: string };
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await request.post(`${BACKEND}/api/breakers/model/failure`, {
+      data: { reason: "TimeoutError: no reply" },
+    });
+  }
+
+  await page.goto("/");
+  await expect(page.getByText(/New work is paused/)).toBeVisible();
+  await expect(page.getByText(/the AI model provider/)).toBeVisible();
+
+  await request.post(`${BACKEND}/api/breakers/model/success`);
+  await request.post(`${BACKEND}/api/runs/${run.run_id}/cancel`);
 });

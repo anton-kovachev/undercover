@@ -58,6 +58,14 @@ CREATE TABLE IF NOT EXISTS events (
     message TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS claim_sources (
+    source_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    source TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS payments (
     payment_id INTEGER PRIMARY KEY AUTOINCREMENT,
     claim_id TEXT NOT NULL UNIQUE REFERENCES claims (claim_id),
@@ -315,6 +323,14 @@ CREATE TABLE IF NOT EXISTS events (
     claim_id TEXT NOT NULL REFERENCES claims (claim_id),
     kind TEXT NOT NULL,
     message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_sources (
+    source_id SERIAL PRIMARY KEY,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    source TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    title TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (

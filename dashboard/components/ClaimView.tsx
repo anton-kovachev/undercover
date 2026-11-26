@@ -194,6 +194,26 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         <EventList events={claim.events} />
       </div>
 
+      {claim.sources && claim.sources.length > 0 && (
+        <div className="panel">
+          <h2>Sources read</h2>
+          <ul>
+            {claim.sources.map((source) => (
+              <li key={source.source_id}>
+                {source.title}{" "}
+                <span className="tagline">
+                  (
+                  {source.source === "wording"
+                    ? "Policy wording"
+                    : "Claims manual"}
+                  )
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="panel">
         <h2>Story</h2>
         <p>{claim.story}</p>

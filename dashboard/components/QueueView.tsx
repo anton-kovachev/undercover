@@ -24,6 +24,12 @@ function hasClaimStatus(
   return claims.some((claim) => statuses.includes(claim.status));
 }
 
+const ACTIVE_RUN_STATUSES = ["planned", "running", "paused"];
+
+function keepRunPolling(run: { status: string }): boolean {
+  return ACTIVE_RUN_STATUSES.includes(run.status);
+}
+
 function DispatchControls({
   claims,
   reload,
@@ -39,13 +45,12 @@ function DispatchControls({
   const [resetting, setResetting] = useState(false);
   const { data: currentRun, reload: reloadCurrentRun } = useFetch(
     api.getCurrentRun,
-    (run) => ["planned", "running", "paused"].includes(run.status),
+    keepRunPolling,
   );
   const concurrencyIsValid = validConcurrency(concurrency);
   const controlsBusy = [dispatching, retrying, resetting].some(Boolean);
   const runIsActive =
-    currentRun !== null &&
-    ["planned", "running", "paused"].includes(currentRun.status);
+    currentRun !== null && ACTIVE_RUN_STATUSES.includes(currentRun.status);
   const hasFailedClaims = hasClaimStatus(claims, ["error"]);
   const hasResettableClaims = hasClaimStatus(claims, [
     "in_progress",

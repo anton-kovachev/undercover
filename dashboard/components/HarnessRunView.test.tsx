@@ -139,3 +139,35 @@ it("explains in plain language that an open breaker paused new work", async () =
   expect(notice.textContent).toContain("TimeoutError: no reply");
   expect(screen.queryByText(/UnderCover backend/)).toBeNull();
 });
+
+it("shows the run's recorded activity for coordinator and claim worker events", async () => {
+  stubFetch({
+    "GET /api/runs/current": run,
+    "GET /api/runs/RUN-1/activity": [
+      {
+        activity_id: 1,
+        run_id: "RUN-1",
+        claim_id: null,
+        source: "coordinator",
+        kind: "run_started",
+        message: "Queue run started",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        activity_id: 2,
+        run_id: "RUN-1",
+        claim_id: "CLM-1001",
+        source: "claim_worker",
+        kind: "tool_call",
+        message: "Read the claim.",
+        created_at: "2026-01-01T00:00:01Z",
+      },
+    ],
+  });
+  render(<HarnessRunView />);
+
+  fireEvent.click(await screen.findByText("Run activity"));
+  expect(await screen.findByText("Queue run started")).toBeDefined();
+  expect(await screen.findByText("Read the claim.")).toBeDefined();
+  expect(screen.getAllByRole("link", { name: "CLM-1001" })).toHaveLength(2);
+});

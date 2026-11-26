@@ -1,6 +1,7 @@
 """The tools the UnderCover Agent uses to work on a claim."""
 
 import ast
+import contextlib
 import operator
 from collections.abc import Callable
 from typing import Any, Literal
@@ -204,7 +205,22 @@ def evaluate(node: ast.expr) -> float:
     raise ValueError("only numbers with + - * / and brackets are allowed")
 
 
-def build_read_tools(api: BackendApi) -> list[BaseTool]:
+def _record_source_read(
+    api: BackendApi,
+    claim_id: str | None,
+    source: str,
+    section_id: str,
+    section: dict[str, Any],
+) -> None:
+    """Record that an agent read a named section, ignoring recording failures."""
+    if claim_id is None:
+        return
+    title = str(section.get("title", section_id))
+    with contextlib.suppress(Exception):
+        api.record_claim_source(claim_id, source, section_id, title)
+
+
+def build_read_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:
     """Tools that read claims, policies and the wording."""
 
     @tool
@@ -225,11 +241,6 @@ def build_read_tools(api: BackendApi) -> list[BaseTool]:
         return api.get_claim_history(str(claim["customer_id"]))
 
     @tool
-    def get_policy_wording() -> str:
-        """Get the policy wording: the cover, limits and exclusions."""
-        return api.get_policy_wording()
-
-    @tool
     def search_knowledge(query: str) -> list[dict[str, Any]]:
         """Find relevant policy wording or claims-manual sections."""
         return api.search_knowledge(query)
@@ -237,7 +248,9 @@ def build_read_tools(api: BackendApi) -> list[BaseTool]:
     @tool
     def get_knowledge_section(source: str, section_id: str) -> dict[str, Any]:
         """Read one named policy wording or claims-manual section."""
-        return api.get_knowledge_section(source, section_id)
+        section = api.get_knowledge_section(source, section_id)
+        _record_source_read(api, claim_id, source, section_id, section)
+        return section
 
     @tool
     def calculate(expression: str) -> str:
@@ -267,7 +280,6 @@ def build_read_tools(api: BackendApi) -> list[BaseTool]:
         get_claim,
         get_policy,
         get_claim_history,
-        get_policy_wording,
         search_knowledge,
         get_knowledge_section,
         calculate,
@@ -299,7 +311,7 @@ def build_action_tools(api: BackendApi) -> list[BaseTool]:
     return [submit_decision, pay_claim]
 
 
-def build_durable_tools(api: BackendApi) -> list[BaseTool]:
+def build_durable_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:
     """Build claim tools without exposing direct payment to the model."""
 
     @tool
@@ -314,9 +326,9 @@ def build_durable_tools(api: BackendApi) -> list[BaseTool]:
         claim = api.record_decision(claim_id, decision, payout, reason, policy_section)
         return f"Decision recorded. The claim is now {claim['status']}."
 
-    return [*build_read_tools(api), submit_decision]
+    return [*build_read_tools(api, claim_id), submit_decision]
 
 
-def build_tools(api: BackendApi) -> list[BaseTool]:
+def build_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:
     """Build all of the agent's tools over a backend API."""
-    return [*build_read_tools(api), *build_action_tools(api)]
+    return [*build_read_tools(api, claim_id), *build_action_tools(api)]

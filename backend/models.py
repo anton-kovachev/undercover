@@ -117,6 +117,17 @@ class Event(BaseModel):
     created_at: str
 
 
+class ClaimSource(BaseModel):
+    """One policy wording or claims-manual section a claim's agent read."""
+
+    source_id: int
+    claim_id: str
+    source: str
+    section_id: str
+    title: str
+    created_at: str
+
+
 class ClaimSummary(BaseModel):
     """A claim as a row of the queue."""
 
@@ -152,6 +163,7 @@ class Claim(ClaimSummary):
     paid_at: str | None
     error_reason: str | None
     events: list[Event]
+    sources: list[ClaimSource] = []
     sign_off_status: str | None = None
     sign_off_note: str | None = None
     sign_off_requested_at: str | None = None
@@ -562,6 +574,14 @@ class EventRequest(BaseModel):
 
     kind: str = Field(min_length=1)
     message: str = Field(min_length=1)
+
+
+class ClaimSourceRequest(BaseModel):
+    """A policy wording or claims-manual section read for a claim."""
+
+    source: str = Field(min_length=1)
+    section_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
 
 
 class SignOffRequest(BaseModel):

@@ -37,6 +37,15 @@ export interface ClaimDocument {
   content: string;
 }
 
+export interface ClaimSource {
+  source_id: number;
+  claim_id: string;
+  source: string;
+  section_id: string;
+  title: string;
+  created_at: string;
+}
+
 export interface Claim extends ClaimSummary {
   policy_id: string;
   customer_id: string;
@@ -54,6 +63,7 @@ export interface Claim extends ClaimSummary {
   paid_at: string | null;
   error_reason: string | null;
   events: ClaimEvent[];
+  sources?: ClaimSource[];
   sign_off_status?: "approved" | "rejected" | null;
   sign_off_note?: string | null;
   sign_off_requested_at?: string | null;

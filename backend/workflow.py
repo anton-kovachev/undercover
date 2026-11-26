@@ -5,6 +5,8 @@ from backend.database import Database
 from backend.models import (
     Claim,
     ClaimErrorRequest,
+    ClaimSource,
+    ClaimSourceRequest,
     ClaimStatus,
     DecisionRequest,
     DecisionType,
@@ -51,6 +53,7 @@ class ClaimWorkflow:
         self._db = db
         self._claims = claims
         self._events = events
+        self._sources = claims.sources
         self._handlers = handlers
         self._company = company
         self._durable = db.durable
@@ -97,6 +100,13 @@ class ClaimWorkflow:
         """Log a step on a claim."""
         self._load(claim_id)
         return self._events.add(claim_id, request.kind, request.message)
+
+    def record_source(self, claim_id: str, request: ClaimSourceRequest) -> ClaimSource:
+        """Log a wording or manual section a claim's agent read."""
+        self._load(claim_id)
+        return self._sources.add(
+            claim_id, request.source, request.section_id, request.title
+        )
 
     def mark_error(self, claim_id: str, request: ClaimErrorRequest) -> Claim:
         """Store an inference-provider failure for an in-progress claim."""

@@ -270,6 +270,13 @@ class BackendApi:
         body = {"kind": kind, "message": message}
         return self._request("POST", f"/api/claims/{claim_id}/events", body)
 
+    def record_claim_source(
+        self, claim_id: str, source: str, section_id: str, title: str
+    ) -> JsonObject:
+        """Log one wording or manual section this claim's agent read."""
+        body = {"source": source, "section_id": section_id, "title": title}
+        return self._request("POST", f"/api/claims/{claim_id}/sources", body)
+
     def record_model_usage(self, usage: JsonObject) -> None:
         """Record one model reply's usage metadata."""
         self._request("POST", "/api/usage/model", usage)

@@ -5,6 +5,8 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from backend.dependencies import CurrentHandlerDep, WorkflowDep
 from backend.models import (
     Claim,
+    ClaimSource,
+    ClaimSourceRequest,
     DecisionRequest,
     Event,
     EventRequest,
@@ -35,6 +37,14 @@ def record_decision(
 def record_event(claim_id: str, request: EventRequest, workflow: WorkflowDep) -> Event:
     """Log one step the agent took on a claim."""
     return workflow.record_event(claim_id, request)
+
+
+@router.post("/sources", operation_id="record_claim_source")
+def record_claim_source(
+    claim_id: str, request: ClaimSourceRequest, workflow: WorkflowDep
+) -> ClaimSource:
+    """Log one wording or manual section the claim agent read."""
+    return workflow.record_source(claim_id, request)
 
 
 @router.post("/sign-off", operation_id="sign_off_claim")

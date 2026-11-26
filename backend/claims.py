@@ -9,6 +9,7 @@ from backend.models import (
     Claim,
     ClaimDocument,
     ClaimItem,
+    ClaimSource,
     ClaimStatus,
     ClaimSummary,
     DecisionRequest,
@@ -58,12 +59,54 @@ class EventRepository:
         return [Event.model_validate(dict(row)) for row in rows]
 
 
+class SourceRepository:
+    """Stores the policy wording and manual sections a claim's agent read."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def add(
+        self, claim_id: str, source: str, section_id: str, title: str
+    ) -> ClaimSource:
+        """Record one section read for a claim."""
+        created_at = now()
+        source_id = self._db.execute(
+            "INSERT INTO claim_sources (claim_id, source, section_id, title, "
+            "created_at) VALUES (?, ?, ?, ?, ?)",
+            (claim_id, source, section_id, title, created_at),
+        )
+        return ClaimSource(
+            source_id=source_id,
+            claim_id=claim_id,
+            source=source,
+            section_id=section_id,
+            title=title,
+            created_at=created_at,
+        )
+
+    def for_claim(self, claim_id: str) -> list[ClaimSource]:
+        """Return the sections read for a claim, in read order."""
+        rows = self._db.fetch_all(
+            "SELECT * FROM claim_sources WHERE claim_id = ? ORDER BY source_id",
+            (claim_id,),
+        )
+        return [ClaimSource.model_validate(dict(row)) for row in rows]
+
+
 class ClaimRepository:
     """Stores claims and their progress."""
 
-    def __init__(self, db: Database, events: EventRepository) -> None:
+    def __init__(
+        self, db: Database, events: EventRepository, sources: SourceRepository
+    ) -> None:
         self._db = db
         self._events = events
+        self._sources = sources
+
+    @property
+    def sources(self) -> SourceRepository:
+        """Expose the claim-source repository shared with the workflow."""
+        return self._sources
 
     def add_if_missing(self, record: Record) -> None:
         """Insert a claim from the seed data unless it is already there."""
@@ -318,6 +361,7 @@ class ClaimRepository:
             ClaimDocument(**document) for document in json.loads(values["documents"])
         ]
         values["events"] = self._events.for_claim(values["claim_id"])
+        values["sources"] = self._sources.for_claim(values["claim_id"])
         values["evaluation_copy"] = (
             self._db.fetch_one(
                 "SELECT 1 FROM evaluation_claims WHERE copy_claim_id = ?",
