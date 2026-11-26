@@ -29,6 +29,7 @@ htmlcov/
 node_modules/
 .next/
 .next-e2e/
+.next-e2e-durable/
 next-env.d.ts
 cypress/videos/
 cypress/screenshots/

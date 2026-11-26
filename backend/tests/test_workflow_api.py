@@ -489,3 +489,32 @@ def test_reset_rejects_evaluation_copies(client: TestClient, db: Database) -> No
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Evaluation claims cannot be reset"
+
+
+def test_a_failed_post_sign_off_dispatch_is_recorded_as_a_retryable_error(
+    durable_client: TestClient,
+) -> None:
+    """A dispatch failure after sign-off must not vanish into the background task."""
+    app: Any = durable_client.app
+    claim_with_amount(app.state.db, 1500)
+    approve(durable_client, 1250)
+
+    def failing_runner(
+        claim_id: str, thread_id: str, status: str, handler_id: str, note: str
+    ) -> None:
+        raise RuntimeError("agent service unreachable")
+
+    app.state.resume_runner = failing_runner
+    signed = durable_client.post(
+        f"/api/claims/{CLAIM}/sign-off", json={"handler_id": HANDLER}
+    )
+
+    assert signed.status_code == 200
+    assert signed.json()["status"] == "in_progress"
+    full = durable_client.get(f"/api/claims/{CLAIM}").json()
+    assert full["status"] == "error"
+    assert "agent service unreachable" in full["events"][-1]["message"]
+
+    retried = durable_client.post(f"/api/claims/{CLAIM}/retry")
+    assert retried.status_code == 200
+    assert durable_client.get(f"/api/claims/{CLAIM}").json()["status"] == "in_progress"

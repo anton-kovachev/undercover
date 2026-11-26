@@ -17,6 +17,7 @@ export default defineConfig(
       "**/coverage",
       "**/.next",
       "**/.next-e2e",
+      "**/.next-e2e-durable",
       "**/next-env.d.ts",
     ],
   },
@@ -65,7 +66,7 @@ export default defineConfig(
     extends: [vitest.configs.recommended],
   },
   {
-    files: ["e2e/**/*.ts"],
+    files: ["e2e/**/*.ts", "e2e-durable/**/*.ts"],
     extends: [playwright.configs["flat/recommended"]],
   },
   prettier,

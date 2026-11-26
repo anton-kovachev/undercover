@@ -4,10 +4,9 @@ import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any
 
-import psycopg
-from psycopg.rows import dict_row
+from backend.pg_pool import get_pool
 
 Record = dict[str, Any]
 
@@ -579,24 +578,34 @@ CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 
 
 class Database:
-    """One SQLite connection guarded by a lock."""
+    """A SQLite connection guarded by a lock, or a bounded PostgreSQL pool."""
 
     def __init__(self, path: str, durable: bool = False) -> None:
         self.durable = durable
         self._postgres = path.startswith(("postgres://", "postgresql://"))
         if self._postgres:
-            connect = cast(Any, psycopg.connect)
-            self._connection: Any = connect(path, autocommit=True, row_factory=dict_row)
-            self._connection.execute(POSTGRES_SCHEMA)
+            self._pool = get_pool(path, options="-c search_path=undercover")
+            self._local = threading.local()
+            with self._pool.connection() as conn:
+                conn.execute(POSTGRES_SCHEMA, prepare=False)
         else:
             self._connection = sqlite3.connect(
                 path, check_same_thread=False, isolation_level=None
             )
             self._connection.row_factory = sqlite3.Row
-        self._lock = threading.RLock()
-        if not self._postgres:
+            self._lock = threading.RLock()
             self._connection.executescript(SCHEMA)
             self._ensure_claim_columns()
+
+    @contextmanager
+    def _postgres_connection(self) -> Iterator[Any]:
+        """Yield the current transaction's connection, or check one out of the pool."""
+        current = getattr(self._local, "connection", None)
+        if current is not None:
+            yield current
+            return
+        with self._pool.connection() as conn:
+            yield conn
 
     def _ensure_claim_columns(self) -> None:
         """Add columns introduced after a local database was first created."""
@@ -649,38 +658,49 @@ class Database:
 
     def execute(self, sql: str, params: Sequence[object] = ()) -> int:
         """Run one statement and return the id of the last inserted row."""
-        with self._lock:
-            if not self._postgres:
+        if not self._postgres:
+            with self._lock:
                 return self._connection.execute(sql, params).lastrowid or 0
-            statement = self._postgres_sql(sql)
-            if statement.lstrip().upper().startswith("INSERT INTO events"):
-                statement += " RETURNING event_id"
-            elif statement.lstrip().upper().startswith("INSERT INTO harness_activity"):
-                statement += " RETURNING activity_id"
-            cursor = self._connection.execute(statement, params)
+        statement = self._postgres_sql(sql)
+        if statement.lstrip().upper().startswith("INSERT INTO events"):
+            statement += " RETURNING event_id"
+        elif statement.lstrip().upper().startswith("INSERT INTO harness_activity"):
+            statement += " RETURNING activity_id"
+        with self._postgres_connection() as conn:
+            cursor = conn.execute(statement, params)
             row = cursor.fetchone() if cursor.description else None
             return int(next(iter(row.values()))) if row else 0
 
     def fetch_all(self, sql: str, params: Sequence[object] = ()) -> list[sqlite3.Row]:
         """Return every row a query produces."""
-        with self._lock:
-            statement = self._postgres_sql(sql) if self._postgres else sql
-            return self._connection.execute(statement, params).fetchall()
+        if not self._postgres:
+            with self._lock:
+                return self._connection.execute(sql, params).fetchall()
+        statement = self._postgres_sql(sql)
+        with self._postgres_connection() as conn:
+            return conn.execute(statement, params).fetchall()
 
     def fetch_one(self, sql: str, params: Sequence[object] = ()) -> sqlite3.Row | None:
         """Return the first row a query produces, if any."""
-        with self._lock:
-            statement = self._postgres_sql(sql) if self._postgres else sql
-            return self._connection.execute(statement, params).fetchone()
+        if not self._postgres:
+            with self._lock:
+                return self._connection.execute(sql, params).fetchone()
+        statement = self._postgres_sql(sql)
+        with self._postgres_connection() as conn:
+            return conn.execute(statement, params).fetchone()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Run the statements inside as one atomic step."""
-        with self._lock:
-            if self._postgres:
-                with self._connection.transaction():
+        if self._postgres:
+            with self._pool.connection() as conn, conn.transaction():
+                self._local.connection = conn
+                try:
                     yield
-                return
+                finally:
+                    del self._local.connection
+            return
+        with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -690,23 +710,25 @@ class Database:
             self._connection.execute("COMMIT")
 
     def close(self) -> None:
-        """Close the connection."""
-        self._connection.close()
+        """Close the connection. Pooled Postgres connections outlive this instance."""
+        if not self._postgres:
+            self._connection.close()
 
     def delete_checkpoints(self, thread_ids: list[str]) -> None:
         """Delete durable LangGraph state for the supplied claim threads."""
         if not self._postgres or not thread_ids:
             return
-        for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
-            qualified_name = f"undercover.{table}"
-            row = self._connection.execute(
-                "SELECT to_regclass(%s) AS table_name", (qualified_name,)
-            ).fetchone()
-            if row is not None and row["table_name"] is not None:
-                self._connection.execute(
-                    f"DELETE FROM {table} WHERE thread_id = ANY(%s)",  # noqa: S608
-                    (thread_ids,),
-                )
+        with self._postgres_connection() as conn:
+            for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                qualified_name = f"undercover.{table}"
+                row = conn.execute(
+                    "SELECT to_regclass(%s) AS table_name", (qualified_name,)
+                ).fetchone()
+                if row is not None and row["table_name"] is not None:
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE thread_id = ANY(%s)",  # noqa: S608
+                        (thread_ids,),
+                    )
 
     @staticmethod
     def _postgres_sql(sql: str) -> str:

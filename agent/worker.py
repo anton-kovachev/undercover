@@ -4,8 +4,9 @@ import logging
 import sys
 import uuid
 
-from agent.api import backend_client
-from agent.main import run
+from agent.api import BackendApi, backend_client
+from agent.graph import run_durable
+from agent.main import model
 from agent.queue import work_queue as run_queue
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,15 @@ def waiting_claims() -> list[dict[str, object]]:
 def waiting_claim_ids() -> list[str]:
     """Return ids for claims that need fresh work or durable recovery."""
     return [str(claim["claim_id"]) for claim in waiting_claims()]
+
+
+def run(claim_id: str, thread_id: str) -> str:
+    """Run one claim through the durable claim graph and return its reply."""
+    client = backend_client()
+    try:
+        return run_durable(BackendApi(client), claim_id, thread_id, model())
+    finally:
+        client.close()
 
 
 def work_queue() -> int:

@@ -1,10 +1,14 @@
 """Operations that move a claim forward."""
 
+import contextlib
+from typing import cast
+
 from fastapi import APIRouter, BackgroundTasks, Request
 
 from backend.dependencies import CurrentHandlerDep, WorkflowDep
 from backend.models import (
     Claim,
+    ClaimErrorRequest,
     ClaimSource,
     ClaimSourceRequest,
     DecisionRequest,
@@ -15,6 +19,8 @@ from backend.models import (
     SignOffRejectionRequest,
     SignOffRequest,
 )
+from backend.runner import ResumeRunner
+from backend.workflow import ClaimWorkflow
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
 
@@ -61,7 +67,7 @@ def sign_off_claim(  # noqa: PLR0913, PLR0917
         request = request.model_copy(update={"handler_id": current.handler.handler_id})
     claim = workflow.sign_off(claim_id, request)
     _dispatch_resume(
-        http_request, background, claim, "approved", request.handler_id, ""
+        http_request, background, workflow, claim, "approved", request.handler_id, ""
     )
     return claim
 
@@ -82,6 +88,7 @@ def reject_sign_off(  # noqa: PLR0913, PLR0917
     _dispatch_resume(
         http_request,
         background,
+        workflow,
         claim,
         "rejected",
         request.handler_id,
@@ -99,6 +106,7 @@ def pay_claim(claim_id: str, request: PaymentRequest, workflow: WorkflowDep) -> 
 def _dispatch_resume(  # noqa: PLR0913, PLR0917
     request: Request,
     background: BackgroundTasks,
+    workflow: ClaimWorkflow,
     claim: Claim,
     status: str,
     handler_id: str,
@@ -108,5 +116,40 @@ def _dispatch_resume(  # noqa: PLR0913, PLR0917
     runner = getattr(request.app.state, "resume_runner", None)
     if runner is not None and claim.thread_id:
         background.add_task(
-            runner, claim.claim_id, claim.thread_id, status, handler_id, note
+            _resume_or_record_failure,
+            runner,
+            workflow,
+            claim.claim_id,
+            claim.thread_id,
+            status,
+            handler_id,
+            note,
         )
+
+
+def _resume_or_record_failure(  # noqa: PLR0913, PLR0917
+    runner: object,
+    workflow: ClaimWorkflow,
+    claim_id: str,
+    thread_id: str,
+    status: str,
+    handler_id: str,
+    note: str,
+) -> None:
+    """Run the resume dispatch, recording a retryable error if it fails.
+
+    The sign-off response has already been sent by the time this runs, so a
+    dispatch failure must not only raise - it needs to leave a durable,
+    retryable trace a handler (or `retry-failed`) can act on.
+    """
+    try:
+        resume = cast("ResumeRunner", runner)
+        resume(claim_id, thread_id, status, handler_id, note)
+    except Exception as error:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            workflow.mark_error(
+                claim_id,
+                ClaimErrorRequest(
+                    reason=f"Resuming the agent service after sign-off failed: {error}"
+                ),
+            )

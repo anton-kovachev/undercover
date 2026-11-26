@@ -4,9 +4,8 @@ import contextlib
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
-import psycopg
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
@@ -15,11 +14,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
-from psycopg.rows import dict_row
 
 from agent.api import BackendApi
 from agent.middleware import clip, reasoning
 from agent.tools import build_durable_tools
+from agent.tracing import start_trace
+from backend.pg_pool import get_pool
 
 MODEL_CALL_LIMIT = 30
 _memory_saver = MemorySaver()
@@ -65,19 +65,13 @@ def _checkpointer() -> Any:
             "DATABASE_URL is required for the durable claim graph. "
             "Set DURABLE_CHECKPOINTER=memory only in isolated tests."
         )
-    connect = cast(Any, psycopg.connect)
     if database_url in _postgres_savers:
         return _postgres_savers[database_url]
-    connection = connect(
-        database_url,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=dict_row,
-        options="-c search_path=undercover",
-    )
-    connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
-    connection.execute("SET search_path TO undercover")
-    saver = PostgresSaver(connection)
+    pool = get_pool(database_url, options="-c search_path=undercover")
+    with pool.connection() as connection:
+        connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
+        connection.execute("SET search_path TO undercover")
+    saver = PostgresSaver(pool)
     saver.setup()
     _postgres_savers[database_url] = saver
     return saver
@@ -303,6 +297,14 @@ def run_durable(  # noqa: PLR0913, PLR0917
     segment = (
         f"{thread_id}:{checkpoint.values.get('model_calls', 0)}:{resume is not None}"
     )
+    # Seeded from claim_id/thread_id, so every call for this claim thread -
+    # whether the first call, a resume after sign-off, or a recovery after a
+    # restart - joins the same Langfuse trace.
+    trace = start_trace(claim_id, thread_id, run_id, evaluation_id)
+    trace.event(
+        "run_durable_segment",
+        {"resuming": resume is not None, "has_checkpoint": bool(checkpoint.values)},
+    )
     try:
         if resume is not None:
             result = graph.invoke(
@@ -328,6 +330,9 @@ def run_durable(  # noqa: PLR0913, PLR0917
                 config,
                 durability="sync",
             )
+    except Exception as error:
+        trace.close(error=error)
+        raise
     finally:
         completed = datetime.now(UTC)
         claim = api.get_claim(claim_id)
@@ -353,6 +358,7 @@ def run_durable(  # noqa: PLR0913, PLR0917
         _record_activity(
             api, claim_id, run_id, "outcome", "Waiting for handler sign-off."
         )
+        trace.close(output="Waiting for handler sign-off.")
         return "Waiting for handler sign-off."
     api.record_recovery(
         claim_id,
@@ -361,4 +367,5 @@ def run_durable(  # noqa: PLR0913, PLR0917
     )
     final_reply = str(result.get("final_reply", "The claim run completed."))
     _record_activity(api, claim_id, run_id, "outcome", clip(final_reply))
+    trace.close(output=final_reply)
     return final_reply

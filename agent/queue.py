@@ -6,7 +6,8 @@ import httpx
 from langchain_core.language_models import BaseChatModel
 
 from agent.api import BackendApi, backend_client
-from agent.main import model, run_with_api
+from agent.graph import run_durable
+from agent.main import model
 
 ClaimWorker = Callable[[BackendApi, str, str, BaseChatModel], str]
 
@@ -14,8 +15,8 @@ ClaimWorker = Callable[[BackendApi, str, str, BaseChatModel], str]
 def _work_claim(
     api: BackendApi, claim_id: str, thread_id: str, llm: BaseChatModel
 ) -> str:
-    """Run one isolated claim worker with a new model instance."""
-    return run_with_api(api, claim_id, thread_id, llm, 1.0)
+    """Run one durable claim worker, checkpointed through the claim graph."""
+    return run_durable(api, claim_id, thread_id, llm)
 
 
 def work_queue(

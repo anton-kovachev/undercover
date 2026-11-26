@@ -11,6 +11,31 @@ function errorText(failure: unknown): string {
   return failure instanceof Error ? failure.message : "Request failed";
 }
 
+const SIGN_OFF_POLL_ATTEMPTS = 20;
+const SIGN_OFF_POLL_INTERVAL_MS = 250;
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/**
+ * The sign-off endpoint returns right away and, for a durable claim, finishes
+ * the payment on a background task. Poll until the claim leaves "in_progress"
+ * instead of assuming the immediate response is final.
+ */
+async function pollUntilSignOffSettles(claimId: string): Promise<Claim> {
+  let claim = await api.getClaim(claimId);
+  let attempt = 0;
+  while (claim.status === "in_progress" && attempt < SIGN_OFF_POLL_ATTEMPTS) {
+    await wait(SIGN_OFF_POLL_INTERVAL_MS);
+    claim = await api.getClaim(claimId);
+    attempt += 1;
+  }
+  return claim;
+}
+
 export function RunAgentButton({
   claimId,
   onStarted,
@@ -176,9 +201,14 @@ export function SignOffPanel({
     onBusyChange(true);
     api
       .signOff(claim.claim_id, chosen)
-      .then((updatedClaim) =>
-        updatedClaim.status === "decided"
-          ? api.pay(claim.claim_id, claim.payout ?? 0)
+      .then((signedOff) =>
+        signedOff.status === "in_progress"
+          ? pollUntilSignOffSettles(claim.claim_id)
+          : signedOff,
+      )
+      .then((settled) =>
+        settled.status === "decided" && settled.paid_amount == null
+          ? api.pay(claim.claim_id, settled.payout ?? 0)
           : undefined,
       )
       .then(onDone, (failure: unknown) => {
