@@ -110,6 +110,28 @@ it("resumes a paused queue run with its claim cap", async () => {
   });
 });
 
+it("clears the panel once the newest run has finished", async () => {
+  stubFetch({ "GET /api/runs/current": { ...run, status: "completed" } });
+  const { container } = render(<HarnessRunView />);
+
+  await waitFor(() => {
+    expect(screen.queryByText("Loading current run")).toBeNull();
+  });
+  expect(screen.queryByText("Current agent run")).toBeNull();
+  expect(container.innerHTML).toBe("");
+});
+
+it("clears the panel once the newest run was cancelled", async () => {
+  stubFetch({ "GET /api/runs/current": { ...run, status: "cancelled" } });
+  const { container } = render(<HarnessRunView />);
+
+  await waitFor(() => {
+    expect(screen.queryByText("Loading current run")).toBeNull();
+  });
+  expect(screen.queryByText("Current agent run")).toBeNull();
+  expect(container.innerHTML).toBe("");
+});
+
 it("explains in plain language that an open breaker paused new work", async () => {
   stubFetch({
     "GET /api/runs/current": { ...run, status: "paused" },

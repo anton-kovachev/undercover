@@ -95,3 +95,102 @@ def test_only_senior_handler_can_start_improvement_round(
     )
     assert response.status_code == 200
     assert response.json()["status"] == "running"
+
+
+def _start_round_and_proposal(auth_client: TestClient) -> str:
+    """Start a round as a senior handler and add a pending configuration proposal."""
+    started = auth_client.post(
+        "/api/improvement/rounds",
+        json={"reason": "Improve claim explanations"},
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert started.status_code == 200
+    round_id = started.json()["round_id"]
+    proposed = auth_client.post(
+        f"/api/improvement/rounds/{round_id}/proposals/configuration",
+        json={
+            "instructions": "Decide claims fairly.\nAsk for receipts over $500.",
+            "model": "openai/gpt-6-luna",
+            "reasoning_effort": "medium",
+            "change_summary": "Ask for receipts over $500",
+            "reason": "Receipts were missed on several claims",
+        },
+    )
+    assert proposed.status_code == 200
+    return proposed.json()["proposal_id"]
+
+
+def test_only_senior_handler_can_decide_an_improvement_proposal(
+    auth_client: TestClient,
+) -> None:
+    proposal_id = _start_round_and_proposal(auth_client)
+
+    response = auth_client.post(
+        f"/api/improvement/proposals/{proposal_id}/decision",
+        json={"approved": True, "reason": "Looks right"},
+        headers={
+            "Authorization": f"Bearer {token('marcus.oyelaran@undercover.example')}"
+        },
+    )
+    assert response.status_code == 403
+
+    response = auth_client.post(
+        f"/api/improvement/proposals/{proposal_id}/decision",
+        json={"approved": True, "reason": "Looks right"},
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "approved"
+
+
+def test_a_junior_handlers_rejection_is_not_recorded(
+    auth_client: TestClient,
+) -> None:
+    """A 403 from a junior handler must not leave the proposal decided."""
+    proposal_id = _start_round_and_proposal(auth_client)
+
+    auth_client.post(
+        f"/api/improvement/proposals/{proposal_id}/decision",
+        json={"approved": False, "reason": "I don't like it"},
+        headers={
+            "Authorization": f"Bearer {token('marcus.oyelaran@undercover.example')}"
+        },
+    )
+
+    response = auth_client.get(f"/api/improvement/proposals/{proposal_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+
+
+def test_only_senior_handler_can_stop_an_improvement_round(
+    auth_client: TestClient,
+) -> None:
+    started = auth_client.post(
+        "/api/improvement/rounds",
+        json={"reason": "Improve claim explanations"},
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    round_id = started.json()["round_id"]
+
+    response = auth_client.post(
+        f"/api/improvement/rounds/{round_id}/stop",
+        headers={
+            "Authorization": f"Bearer {token('marcus.oyelaran@undercover.example')}"
+        },
+    )
+    assert response.status_code == 403
+
+    response = auth_client.post(
+        f"/api/improvement/rounds/{round_id}/stop",
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "stopped"

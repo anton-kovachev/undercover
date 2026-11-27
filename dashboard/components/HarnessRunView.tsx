@@ -24,6 +24,12 @@ const keepWatchingBreakers = (breakers: BreakerState[]) =>
 
 const keepRunPolling = (current: HarnessRun) => current.status === "running";
 
+const PENDING_RUN_STATUSES = ["planned", "running", "paused"];
+
+function hasPendingRun(run: HarnessRun): boolean {
+  return PENDING_RUN_STATUSES.includes(run.status);
+}
+
 function breakerOutlook(breaker: BreakerState): string {
   if (breaker.state === "half_open") {
     return "; the agent is testing it with one claim.";
@@ -145,6 +151,9 @@ export function HarnessRunView() {
   }
   if (!run) {
     return <p>Loading current run</p>;
+  }
+  if (!hasPendingRun(run)) {
+    return null;
   }
 
   async function act(action: () => Promise<unknown>) {

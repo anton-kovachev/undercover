@@ -19,15 +19,19 @@ test("starting a dispatch decides every claim within the sign-off limit", async 
     .getByRole("button", { name: "Start dispatch" })
     .click();
 
+  // The demo dispatcher can finish before any intermediate poll, so use the
+  // claim counts moving as proof of real completion, not the panel's state.
   await expect(async () => {
     await page.reload();
-    await expect(page.locator(".current-run-status")).toHaveText("completed");
+    await expect(
+      page.getByRole("button", { name: /^Decided \(\d+\)$/ }),
+    ).not.toHaveText("Decided (0)");
   }).toPass({ timeout: 60000 });
-
-  await expect(
-    page.getByRole("button", { name: /^Decided \(\d+\)$/ }),
-  ).not.toHaveText("Decided (0)");
   await expect(
     page.getByRole("button", { name: /^Waiting \(\d+\)$/ }),
   ).not.toHaveText("Waiting (25)");
+
+  // Once the run finishes, the panel clears rather than lingering on
+  // "completed".
+  await expect(page.locator(".current-run")).toHaveCount(0);
 });

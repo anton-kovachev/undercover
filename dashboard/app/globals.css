@@ -98,25 +98,75 @@ code,
   min-height: 100vh;
   place-items: center;
   padding: 1.5rem;
+  background: linear-gradient(180deg, var(--page) 0%, var(--panel) 140%);
 }
 
 .auth-panel {
-  width: min(100%, 28rem);
+  width: min(100%, 34rem);
+  padding: 2.5rem 2.75rem;
+  box-shadow: 0 1.5rem 3rem rgb(7 59 76 / 12%);
 }
 
-.auth-panel form {
+.auth-panel .eyebrow {
+  margin-top: 0;
+}
+
+.auth-panel h1 {
+  font-size: 1.75rem;
+}
+
+.auth-panel .tagline {
+  margin-bottom: 1.75rem;
+}
+
+.auth-form {
   display: grid;
-  gap: 1rem;
+  gap: 1.25rem;
 }
 
-.auth-panel input {
+.auth-field {
+  display: grid;
+  gap: 0.4rem;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.auth-field input {
   width: 100%;
   font: inherit;
+  font-size: 1rem;
   color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--ink-soft);
+  background: var(--page);
+  border: 1px solid var(--sea-mist);
+  border-radius: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.auth-field input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(0 35 149 / 15%);
+}
+
+.auth-submit {
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+
+.auth-message {
+  margin: 0;
+  padding: 0.65rem 0.85rem;
   border-radius: 0.5rem;
-  padding: 0.55rem 0.65rem;
+  background: var(--moon-stone);
+  color: var(--raspberry-text);
+  font-size: 0.9rem;
 }
 
 .settings-grid {
@@ -566,6 +616,12 @@ main {
   text-decoration: none;
 }
 
+.user-menu {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -580,6 +636,8 @@ td {
 
 .number {
   text-align: right;
+  width: 1%;
+  white-space: nowrap;
 }
 
 .badge {

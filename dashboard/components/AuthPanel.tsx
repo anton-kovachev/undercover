@@ -31,15 +31,17 @@ export function AuthPanel() {
         </p>
         {configured ? (
           <form
+            className="auth-form"
             onSubmit={(event) => {
               void submit(event);
             }}
           >
-            <label className="dispatch-field">
+            <label className="auth-field">
               <span>Email</span>
               <input
                 type="email"
                 autoComplete="email"
+                placeholder="you@undercover.example"
                 value={email}
                 onChange={(event) => {
                   setEmail(event.target.value);
@@ -47,11 +49,12 @@ export function AuthPanel() {
                 required
               />
             </label>
-            <label className="dispatch-field">
+            <label className="auth-field">
               <span>Password</span>
               <input
                 type="password"
                 autoComplete="current-password"
+                placeholder="••••••••"
                 value={password}
                 onChange={(event) => {
                   setPassword(event.target.value);
@@ -59,13 +62,23 @@ export function AuthPanel() {
                 required
               />
             </label>
-            <button className="primary" type="submit" disabled={submitting}>
+            <button
+              className="primary auth-submit"
+              type="submit"
+              disabled={submitting}
+            >
               {submitting ? "Signing in..." : "Sign in"}
             </button>
-            {message ? <p role="alert">{message}</p> : null}
+            {message ? (
+              <p className="auth-message" role="alert">
+                {message}
+              </p>
+            ) : null}
           </form>
         ) : (
-          <p role="alert">{authConfigurationMessage}</p>
+          <p className="auth-message" role="alert">
+            {authConfigurationMessage}
+          </p>
         )}
       </section>
     </main>
