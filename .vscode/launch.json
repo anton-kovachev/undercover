@@ -1,0 +1,36 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "UnderCover: Backend",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["backend.main:app", "--host", "127.0.0.1", "--port", "8000"],
+      "python": "${command:python.interpreterPath}",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "UnderCover: Agent",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "agent",
+      "args": ["--service"],
+      "python": "${command:python.interpreterPath}",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ],
+  "compounds": [
+    {
+      "name": "UnderCover: Backend + Agent",
+      "configurations": ["UnderCover: Backend", "UnderCover: Agent"],
+      "stopAll": true
+    }
+  ]
+}

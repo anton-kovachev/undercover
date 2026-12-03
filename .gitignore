@@ -73,6 +73,7 @@ labs/*_desk/
 # Editors and operating systems
 .vscode/*
 !.vscode/extensions.json
+!.vscode/launch.json
 .idea/
 *.swp
 .DS_Store

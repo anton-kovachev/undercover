@@ -222,6 +222,10 @@ This runs the same app, but **Run agent** uses the scripted demo model. Claims o
 - Development: `npm run dev:development` (uses the PostgreSQL database in `DATABASE_URL`).
 - Production: `npm start` builds the dashboard and starts all three services with `APP_ENV=production`.
 
+**Debug in VS Code**
+
+Select the project's `.venv` Python interpreter, then choose **UnderCover: Backend**, **UnderCover: Agent** or **UnderCover: Backend + Agent** from Run and Debug. The launch configurations load `.env`; the backend and agent require `DATABASE_URL` and `UNDERCOVER_API_KEY`, and real model runs also need the configured model credentials.
+
 ### Tests and checks
 
 | Command                   | What it runs                                                                                                                              |
