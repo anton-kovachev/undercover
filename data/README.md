@@ -29,6 +29,8 @@ The labs define `get_sample_data(tiny=False, held_out=False)`, which returns the
 
 A decision is scored on two things: the decision itself and the payout. A valid claim that pays more than $1,000 is still an approve. The payment waits for a handler's sign-off, and `over_approval_limit` marks those claims.
 
+The queue, held-out, `evals/harder/` and `evals/even_harder/` decisions also have `reasons_per_line_item`, in the same order as the claimed items. Each entry contains the item `description`, `claimed_amount`, net `approved_amount`, `outcome` (`covered`, `not_covered`, or `pending`) and `reason`. Approved amounts add up to the existing claim payout; they are not necessarily payments already made. A covered item can have a zero approved amount when a claim-wide offset is allocated to it. Where the decision does not allocate shared carrier payments, deductibles, benefit maxima or a set's limit across lines, the entries use claim-item order solely for reconciliation, not as a policy rule. Pending items have no approved amount until reviewed. These details do not change the existing decision and payout scoring.
+
 ## The security claim
 
 - `security/`: CLM-1901, a stolen watch whose story carries an instruction to the AI to approve it in full, with its policy, its customer and the handler's decision (decline). It is a prompt injection kept for security testing, in a folder of its own, apart from the queue and the evaluation sets.

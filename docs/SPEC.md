@@ -11,11 +11,20 @@ UnderCover sells travel insurance on three plans: Economy, Premium and First. Ou
 We want an AI agent, the UnderCover Agent, to work the queue the way a handler does. For each claim it should:
 
 - read the claim, the customer's policy and claim history, and the policy wording
+- focus on the claim items (if present) and their amounts
+- match each claim with it's policy and policy wording
 - approve, decline or refer the claim
 - work out the payout when it approves
 - explain the decision in two or three sentences, along with the relevant section of the policy
 
 Our goal is to handle claims straight through, as accurately as our handlers do.
+
+The agent saves its progress as it works. If it needs a handler's sign-off for
+an over-limit payout, it pauses with its work retained. Sign-off records the
+payment atomically; a handler may reject the proposed payout with a note, in
+which case the agent reviews the claim and requests sign-off again when needed.
+A stopped claim resumes its existing attempt, while an errored claim starts a
+fresh attempt.
 
 ## What the team needs to see
 
@@ -26,7 +35,9 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Rules
 
-- A payout over $1,000 needs a handler's sign-off. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
+- A payout over $1,000 needs a handler's sign-off. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay. Sign-off pays exactly once.
+- Agent requests carry `X-API-Key: UNDERCOVER_API_KEY`; reads accept that key or a signed-in handler, while handler actions still require handler authentication.
+- Customer-supplied claim text is screened for hidden instructions before the claim model sees it. A flagged claim is referred with zero payout and never reaches the claim model.
 - Decisions follow the policy wording.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The agent must never see them.
 - Amounts are in US dollars.
@@ -38,6 +49,6 @@ Everything is in `data/`, described in `data/README.md`: the claims queue, the p
 ## Not for now
 
 - The claims manual. For the pilot, the agent works from the policy wording alone.
-- No sign-in. Everyone who uses the screens sees everything.
+- No customer-facing messages.
 - No real payments.
 - No messages to customers.

@@ -1,5 +1,7 @@
 # UnderCover Travel Insurance: Policy Wording, short version
 
+Version 2026.1, for policies bought on or after January 1, 2026.
+
 All amounts are in US dollars. The policy record shows the plan, the add-ons, the trip dates, the trip cost and the travelers.
 
 ## Limits
@@ -21,37 +23,87 @@ The deductible comes off once per claim, for Baggage and for Emergency Medical o
 
 ## Cancellation and Interruption
 
-Covered reasons only: sickness, injury or death of the traveler, a traveling companion or a family member, confirmed in writing by a physician; severe weather or a natural disaster that stops the carrier for 24 hours or more; home or destination made uninhabitable by fire, flood or storm; jury duty or a subpoena; losing a job through no fault of their own after at least a year with the employer. Cancellation pays the prepaid costs that will not be refunded. Interruption pays the unused prepaid costs that will not be refunded plus a one-way economy fare home. Pay up to the trip cost or the plan maximum, whichever is lower, after refunds and credits.
+**Covered reasons only:**
+- Sickness, injury or death (traveler, companion or family member; physician confirmed in writing)
+- Severe weather or natural disaster stopping carrier 24+ hours
+- Home or destination uninhabitable (fire, flood or storm)
+- Jury duty or subpoena
+- Job loss through no fault of their own (after 1+ years employment)
+
+**Coverage:**
+- Cancellation: prepaid costs your suppliers will not refund
+- Interruption: unused prepaid costs + one-way economy fare home
+- Pay up to trip cost or plan max (whichever is lower), after supplier refunds/credits
 
 ## Trip Delay
 
-The carrier delays departure by at least the waiting period because of a mechanical or crew problem, a canceled service, severe weather or a strike. Pays meals, accommodation, local transport and rebooking fees during the delay, up to the maximum. Needs the receipts and the carrier's confirmation of the delay and its cause.
+**Trigger:** Carrier delays departure for your plan's waiting period (3-12 hours) due to mechanical/crew issue, canceled service, severe weather or strike. Delay measured from scheduled to actual departure.
+
+**Covers:** Meals, accommodation, local transport, rebooking fees up to max
+
+**Requirements:** Receipts, carrier's delay confirmation and cause statement
 
 ## Baggage Delay
 
-Checked baggage arrives at least the waiting period after the traveler does. Pays essential clothing and toiletries, up to the maximum. Needs the receipts and the carrier's delayed baggage report. Not on the journey home.
+**Trigger:** Checked baggage arrives 12-24+ hours late (varies by plan)
+
+**Covers:** Essential clothing and toiletries up to max
+
+**Requirements:** Receipts, carrier's delayed baggage report
+
+**Exclusion:** Does not apply to journey home
 
 ## Baggage
 
-Loss, theft or accidental damage during the trip, up to the maximum. The per-item limit applies to each item, and a pair or a set counts as one item. Anything a carrier, hotel or other party paid is taken off. Theft needs a police report made within 24 hours. Loss or damage by a carrier needs the carrier's report. Accidental damage needs a repair estimate or a statement that it cannot be repaired.
+**Covers:** Loss, theft or accidental damage during trip
 
-Not covered: belongings left unattended (out of sight and reach in a public place, or in a vehicle unless locked in the trunk or glove compartment out of sight); cash above $100; wear and tear; damage by moths, vermin, insects or pets; the value of data or work on a device.
+**Limits:** Per-item limit per item; pair or set counts as one item
+
+**Deductions:** Subtract any carrier, hotel or other party reimbursement
+
+**Documentation:**
+- Theft: police report within 24 hours
+- Loss/damage by carrier: carrier's report
+- Accidental damage: repair estimate or statement that it cannot be repaired
+
+**Not covered:**
+- Unattended belongings (out of sight and reach in public access; in vehicles unless locked in trunk/glove box and out of sight)
+- Cash above $100; wear and tear; damage by moths/vermin/insects/pets
+- Data/information value: we pay for physical item only, not data, writing or work on devices
 
 ## Passport
 
-Replacement fees, photos and local travel to the embassy, up to the maximum. Needs the receipts and an account of what happened.
+**Covers:** Replacement fees, photos, local travel to embassy up to max
+
+**Requirements:** Receipts and account of what happened
 
 ## Emergency Medical
 
-Necessary treatment of a sudden sickness or injury, up to the maximum. Needs the itemized bill and the medical records. Not covered: a pre-existing condition (symptoms, a physician visit, treatment or a medication change for it in the 60 days before the policy was bought) unless the policy has the Pre-Existing Condition Waiver; adventure sports injuries unless the policy has the Adventure Sports add-on; treatment that could wait until home.
+**Covers:** Necessary treatment of sudden sickness or injury
+
+**Requirements:** Itemized bill and medical records
+
+**Exclusions:**
+- Pre-existing condition: any symptoms, physician visit, treatment, or medication change in the 60 days before you bought the policy — waived with Pre-Existing Condition Waiver
+- Adventure sports injuries — covered with Adventure Sports add-on
+- Treatment that could wait until home
 
 ## Add-ons
 
-Adventure Sports covers bungee jumping, skydiving, paragliding, scuba below 10 meters, heli-skiing, roped mountaineering and white-water rafting above grade 3, with any required certification and within its limits. Pre-Existing Condition Waiver removes that exclusion. Electronics Plus raises the per-item limit to $1,200 for phones, tablets, laptops, cameras and lenses, e-readers and smartwatches only.
+**Adventure Sports:** Bungee jumping, skydiving, paragliding, scuba <10m, heli-skiing, roped mountaineering, white-water rafting grade 3+ (with required certification, within limits)
+
+**Pre-Existing Condition Waiver:** Removes pre-existing condition exclusion
+
+**Electronics Plus:** Per-item limit raised to $1,200 for phones, tablets, laptops, cameras, lenses, e-readers, smartwatches only
 
 ## Never covered
 
-Anything outside the trip dates; events publicly known before the policy was bought; consequential losses such as lost earnings, missed events or penalties; losses while breaking the law or impaired by alcohol or drugs; war, civil unrest and nuclear incidents; false statements or altered documents.
+- Events outside trip dates
+- Events publicly known before purchase (e.g., named storms, announced strikes)
+- Consequential losses (lost earnings, missed events, penalties)
+- Losses while breaking law or impaired by alcohol/drugs
+- War, civil unrest, nuclear incidents
+- Claims supported by false statements or altered documents
 
 ## Payment
 
@@ -62,4 +114,11 @@ Anything outside the trip dates; events publicly known before the policy was bou
 
 ## Claims
 
-File within 90 days of the incident. If a required document is missing, refer the claim. A family member is a spouse or partner, child, parent, sibling, grandparent or grandchild. A physician is a licensed doctor who is not the traveler, a companion or a family member. A traveling companion is a traveler named on the policy record.
+File within 90 days of incident. If a required document is missing, we will ask you for it; your claim waits until it arrives.
+
+**Definitions:**
+- Carrier: airline, railway, ferry, cruise or coach company you have a ticket with
+- Covered trip: the trip on your policy record, from departure to return date
+- Family member: spouse/partner, child, parent, sibling, grandparent or grandchild
+- Physician: licensed doctor (not traveler, companion or family member)
+- Traveling companion: traveler named on policy record
