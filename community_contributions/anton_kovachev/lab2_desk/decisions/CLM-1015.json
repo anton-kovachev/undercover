@@ -1,0 +1,13 @@
+{
+  "claim_id": "CLM-1015",
+  "decision": "decline",
+  "payout": 0.00,
+  "calculation": "Eligible items: one-way economy fare Paris-Chicago $1,920.00 + unused prepaid hotel share $420.00 = $2,340.00 claimed. No covered reason under section 2 applies, so no amount is eligible: $0.00. No deductible or cap reaches this step because nothing is payable.",
+  "section_relied_on": "Policy Wording section 2 (Trip Cancellation and Interruption) - list of covered reasons and 'We do not pay for cancellation or interruption for any other reason.'",
+  "reason": "The trip was cut short because a child was accidentally left at home, which is not one of the covered reasons in section 2 (sickness/injury/death, severe weather or natural disaster, uninhabitable home or destination, jury duty or subpoena, or involuntary job loss). The wording pays for interruption only for those listed reasons and expressly pays for no other reason, so the fare home and the unused hotel nights are not covered. The required documents were not the issue and the claim was filed in time; the claim simply falls outside the cover.",
+  "decision_maker": "Claims handler (automated decision)",
+  "decided_on": "2026-07-03",
+  "manual_version": "2026.2",
+  "wording_version": "2026.1",
+  "sign_off": null
+}

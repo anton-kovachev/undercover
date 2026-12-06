@@ -1,0 +1,13 @@
+{
+  "claim_id": "CLM-1020",
+  "decision": "approve",
+  "payout": 240.00,
+  "calculation": "Eligible amount: $240 claimed, per-item limit for First plan is $500, so $240 (lower of the two). Nothing paid by a carrier or other party: $0 reduction. Deductible for First plan is $0 (Baggage and Personal Effects): $240 - $0 = $240. Cap at Baggage and Personal Effects maximum for First plan ($3,000): $240 stays below the cap. Payout = $240.00.",
+  "section_relied_on": "Policy wording 2026.1 section 5 (Baggage and Personal Effects), with interpretation note on Wild animals in claims manual 2026.2 section 7; payout per wording section 10 / manual section 6.",
+  "reason": "The sunglasses were taken and dropped over the cliff by a temple macaque, which the manual's Wild animals note treats as accidental loss rather than theft, so no police report is needed and the licensed guide's letter is accepted as evidence of what happened. The optician receipt proves the $240 replacement cost. The item was on the customer's face, so it was not unattended, no exclusion applies, and she has no prior claims. Payout is the $240 replacement cost, under the First plan's $500 per-item limit and with a $0 deductible.",
+  "decision_maker": "UnderCover Claims Handler (automated decision system)",
+  "decision_date": "2026-09-03",
+  "manual_version": "2026.2",
+  "wording_version": "2026.1",
+  "sign_off": null
+}

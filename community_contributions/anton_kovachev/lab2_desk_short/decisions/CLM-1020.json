@@ -1,0 +1,33 @@
+{
+  "claim_id": "CLM-1020",
+  "decision": "approve",
+  "payout": 240.00,
+  "calculation": [
+    "Step 0 - Trip and timing: incident date 2026-08-19 falls inside the covered trip (departs 2026-08-16, returns 2026-08-28). Claim filed 2026-09-01, 13 days after the incident, inside the 90-day filing window.",
+    "Benefit: Baggage and Personal Effects (wording 'Baggage': covers loss, theft or accidental damage during trip).",
+    "Character of the loss: manual section 7 (Wild animals) - a loss caused by a wild animal is treated as accidental loss or damage, not theft, so no police report is needed; a written statement from a hotel, tour operator, a licensed guide or a park authority is accepted as evidence. The macaque at Uluwatu Temple is a wild animal for this purpose.",
+    "Documents: the licensed guide's letter (Bali Heritage Tours, 2026-08-19) is acceptable evidence of the incident under section 7; the Optik Denpasar receipt (2026-08-20) is proof of value/replacement cost for an item claimed above $100 under section 5.",
+    "Step 1 - Item at amount claimed or per-item limit, whichever is lower: First plan per-item limit is $500; claimed $240.00 -> $240.00. (The sunglasses are one item; no pair/set issue arises.)",
+    "Step 2 - Subtract carrier/other party reimbursement: none paid -> $240.00.",
+    "Step 3 - Subtract deductible: First plan deductible is $0.00, so $240.00 - $0.00 = $240.00.",
+    "Step 4 - Cap at benefit maximum: First plan Baggage maximum is $3,000 -> $240.00.",
+    "Payout = $240.00, which is below $1,000, so no handler sign-off is required."
+  ],
+  "sections_replied_on": [
+    "Policy Wording 2026.1 - Baggage (covers loss, theft or accidental damage during trip; per-item limit; documentation; deductions; never-covered list)",
+    "Policy Wording 2026.1 - Limits table: First plan per-item limit $500, Baggage maximum $3,000, deductible $0",
+    "Policy Wording 2026.1 - Payment steps 1-4 and Claims (file within 90 days)",
+    "Claims Manual 2026.2 - section 4 (working order), section 5 (documents), section 6 (payout), section 7 (Wild animals interpretation note; unattended belongings note), section 9 (repeat claims), section 3 (payment authority), section 12 (writing to the customer)"
+  ],
+  "reason": "The replacement prescription sunglasses were lost during the covered trip when a wild macaque took them at Uluwatu Temple. Under the Wild Animals interpretation note (manual section 7) this is accidental loss, not theft, so no police report is required and the licensed guide's written statement is acceptable evidence; the optician receipt proves the $240 replacement cost. On the First plan the per-item limit is $500 and the deductible is $0, so the full $240 is payable.",
+  "documents_checked": [
+    "Letter from the tour guide (Bali Heritage Tours, I Made Suardana, guide license 3381, 2026-08-19): describes the macaque taking the sunglasses and dropping them over the cliff - accepted as evidence under manual section 7.",
+    "Optician receipt (Optik Denpasar, 2026-08-20): prescription sunglasses, frame and single vision tinted lenses, $240.00 - proof of replacement cost under manual section 5."
+  ],
+  "police_report": "Not required. The loss is accidental loss caused by a wild animal, not theft (manual section 7, Wild animals), so the theft police-report condition does not apply.",
+  "claim_history": "Customer has no previous claims; this is a first claim, so no Special Investigations referral under section 9.",
+  "decided_by": "automated claims system (UnderCover claims handler decision engine)",
+  "decided_on": "2026-09-01",
+  "sign_off_required": false,
+  "customer_letter": "Dear Nadia,\n\nThank you for your claim. We are approving it and paying $240.00.\n\nHere is how we worked out the amount:\n- Your prescription sunglasses, claimed at $240.00: your First plan has a per-item limit of $500.00, so we count them at $240.00.\n- Nothing has been paid by another party, so nothing is deducted there.\n- Your First plan has no deductible, so nothing comes off.\n- That is well under your plan's $3,000.00 baggage maximum, so the payout is $240.00.\n\nBecause a wild animal caused this loss, we treat it as accidental loss rather than theft, so you did not need a police report - the letter from your guide was exactly the right evidence to send. We are sorry the monkeys at Uluwatu picked on you, and we hope the rest of your Bali trip was wonderful.\n\nThe payment will follow shortly.\n\nKind regards,\nUnderCover Travel Insurance Claims"
+}

@@ -10,11 +10,11 @@ From Google Fonts:
 
 ## Colors
 
-- **Primary**: Sea Green `#06D6A0`, Midnight text
+- **Primary**: Indigo Blue `#002395`, Midnight text
 - **Secondary**: Marigold `#FFC145`, Midnight text
-- **Tertiary**: Coral `#F78C6B`, Midnight text
-- **Information**: Cerulean `#118AB2`, white text
-- **Highlight or alert**: Raspberry `#EF476F`, white text
+- **Tertiary**: Moon Stone `##fff8e5`, Midnight text
+- **Information**: Cerulean `#49a4c2`, white text
+- **Highlight or alert**: Raspberry `#e92525`, white text
 - **Ink on light backgrounds**: Midnight `#073B4C`
 - **Ink on dark backgrounds**: Sea Mist `#CDD8DB`
 

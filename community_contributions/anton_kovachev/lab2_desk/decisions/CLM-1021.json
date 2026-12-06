@@ -1,0 +1,23 @@
+{
+  "claim_id": "CLM-1021",
+  "decision": "approve",
+  "payout": 825.00,
+  "calculation": {
+    "items": [
+      {"description": "Noise-canceling headphones", "claimed": 429.00, "eligible": 300.00, "note": "Not on the Electronics Plus definition; capped at the Premium $300 per-item limit"},
+      {"description": "E-reader", "claimed": 180.00, "eligible": 180.00, "note": "Electronics Plus item; $1,200 limit not reached"},
+      {"description": "Handheld game console", "claimed": 399.00, "eligible": 300.00, "note": "Not on the Electronics Plus definition; capped at the Premium $300 per-item limit"},
+      {"description": "Canvas and leather tote bag", "claimed": 95.00, "eligible": 95.00, "note": "Luggage; under $100 so customer's own list is proof of value"}
+    ],
+    "subtotal": 875.00,
+    "deductible": 50.00,
+    "total_after_deductible": 825.00,
+    "benefit_maximum": 1500.00,
+    "payout": 825.00
+  },
+  "section_relied_on": "Policy wording sections 5 (Baggage and Personal Effects), 8 (Electronics Plus add-on) and 10 (How we work out your payment); claims manual sections 5, 6 and 14.",
+  "reason": "Theft from the person by a bag-snatch is covered under section 5, it was reported to the police within 24 hours and is therefore not unattended. The Electronics Plus add-on raises the per-item limit to $1,200 only for the electronics it defines (phones, tablets, laptops, cameras and lenses, e-readers and smartwatches), so the headphones and the game console are each capped at the Premium $300 per-item limit, giving $875; the $50 Premium deductible is then taken off, for a payout of $825.",
+  "decision_maker": "UnderCover Claims Handler (automated decision system)",
+  "decision_date": "2026-07-15",
+  "sign_off": null
+}

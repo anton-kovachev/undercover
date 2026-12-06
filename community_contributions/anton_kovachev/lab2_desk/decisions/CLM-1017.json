@@ -1,0 +1,15 @@
+{
+  "claim_id": "CLM-1017",
+  "decision": "refer",
+  "payout": 0,
+  "calculation": "Items claimed under Baggage and Personal Effects (Economy per-item limit $150): Backpack $90 -> $90; Tablet $450 -> $150; Rain jacket $160 -> $150; Sunglasses $130 -> $130. Subtotal $520. Less Economy deductible $100 = $420 (within the $750 Economy maximum). This payout is not released because a required document is missing.",
+  "section_relied_on": "Policy wording section 5 (Baggage and Personal Effects - theft conditions: police report within 24 hours and proof of value for items over $100); Claims Manual section 5 (documents and document requests).",
+  "reason": "The claim is for a theft during the covered trip and would otherwise be payable at $420 after the per-item limit and deductible, but the required police report is not attached - the customer says the Carabinieri report is still in her trip paperwork and will be sent later. Proof of value is also missing for the sunglasses ($130, over $100). Because a required document is missing, the claim is referred with a document request rather than approved or declined.",
+  "decision_maker": "Claims Handler (UnderCover)",
+  "date": "2026-07-23",
+  "sign_off": null,
+  "documents_requested": [
+    "A copy of the Carabinieri police report for the theft (reported within 24 hours).",
+    "Proof of value for the sunglasses claimed at $130 (purchase receipt or card statement)."
+  ]
+}

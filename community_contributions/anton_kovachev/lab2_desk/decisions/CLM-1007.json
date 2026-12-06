@@ -1,0 +1,11 @@
+{
+  "claim_id": "CLM-1007",
+  "decision": "approve",
+  "payout": 50.00,
+  "calculation": "Eligible amount: phone claimed at $1,099.00, capped at the Economy per-item limit of $150.00 = $150.00. No carrier or third-party payment to offset. Less the Economy deductible of $100.00 (applies once per claim to Baggage and Personal Effects) = $50.00. Result is under the Economy Baggage and Personal Effects maximum of $750.00. Payout = $50.00.",
+  "section_reliance": "Policy Wording section 5 (Baggage and Personal Effects) and section 10 (How we work out your payment); Claims Manual sections 6 and 7.",
+  "reason": "Your phone was accidentally damaged during your covered trip and the repair shop has confirmed it cannot be repaired, so the loss is covered under Baggage and Personal Effects. Because your Economy plan has no Electronics Plus add-on, a single item is capped at the $150 per-item limit, and after the $100 deductible your payout is $50.",
+  "decision_maker": "Automated claims system (per Claims Manual section 3)",
+  "decision_date": "2026-07-22",
+  "sign_off": null
+}

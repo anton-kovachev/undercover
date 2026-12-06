@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-1015",
+  "decision": "decline",
+  "payout": 0,
+  "calculation": [
+    "Item 1: One-way economy fare, Paris to Chicago - $1,920.00 claimed.",
+    "Item 2: Unused share of prepaid hotel nights - $420.00 claimed.",
+    "Total claimed: $2,340.00.",
+    "Eligible amount: $0.00 - the reason for the interruption (returning home because a child was left at home) is not one of the covered reasons in the wording, so no item is eligible.",
+    "Payout: $0.00."
+  ],
+  "section_relied_on": "Policy Wording 2026.1, 'Cancellation and Interruption' - 'Covered reasons only:' and the list that follows (sickness, injury or death; severe weather or natural disaster; home or destination uninhabitable; jury duty or subpoena; job loss).",
+  "reason": "The claim is a trip interruption, but the interruption was caused by the customer flying home after realizing a child had been left at home. That is not one of the covered reasons listed in the 'Cancellation and Interruption' section of the wording, which covers only sickness, injury or death; severe weather or natural disaster; uninhabitable home or destination; jury duty or subpoena; and job loss. The incident was inside the trip dates and the claim was filed within 90 days, but the reason itself is not covered, so the claim is declined.",
+  "quote": "Covered reasons only: Sickness, injury or death (traveler, companion or family member; physician confirmed in writing); Severe weather or natural disaster stopping carrier 24+ hours; Home or destination uninhabitable (fire, flood or storm); Jury duty or subpoena; Job loss through no fault of their own (after 1+ years employment).",
+  "claim_history": "No previous claims on file (first claim within 12 months). No repeat-claim referral needed.",
+  "decided_by": "Automated claims handler (UnderCover claims platform), wording version 2026.1, claims manual version 2026.2",
+  "decided_on": "2026-07-03",
+  "customer_letter": "Dear Mrs. Callister,\n\nWe've reviewed your claim CLM-1015, and we're sorry to say we're unable to pay it. The decision is a decline, and the amount payable is $0.00.\n\nYour policy's 'Cancellation and Interruption' section covers a limited list of reasons, and it says: \"Covered reasons only: Sickness, injury or death (traveler, companion or family member; physician confirmed in writing); Severe weather or natural disaster stopping carrier 24+ hours; Home or destination uninhabitable (fire, flood or storm); Jury duty or subpoena; Job loss through no fault of their own (after 1+ years employment).\" Flying home because a child was left behind isn't one of those reasons, so the fare home and the unused hotel nights can't be paid under this benefit.\n\nWe're glad Kevin was fine. If you have another policy or benefit that might apply, or if you think we've misread something here, please get in touch and we'll take another look.\n\nWith kind regards,\nUnderCover Travel Insurance Claims"
+}
