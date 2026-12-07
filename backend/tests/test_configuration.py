@@ -26,6 +26,7 @@ def _app() -> FastAPI:
             log_level="WARNING",
             allow_sqlite=True,
             auth_enabled=True,
+            api_key="test-agent-key",
             **{"auth_jwt_secret": SECRET},
         ),
         runner=lambda claim_id, thread_id: None,
@@ -51,7 +52,7 @@ def _settings() -> dict[str, object]:
 
 
 def test_seed_creates_configuration_recipe_models_and_settings() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         configuration = client.get("/api/configuration").json()
         recipes = client.get("/api/recipes").json()
         settings = client.get("/api/settings").json()
@@ -66,7 +67,7 @@ def test_model_name_seeds_the_sole_free_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         configuration = client.get("/api/configuration").json()
         settings = client.get("/api/settings").json()
     assert configuration[0]["model"] == "openrouter/free"
@@ -82,7 +83,7 @@ def test_model_name_seeds_the_sole_free_model(
 
 
 def test_senior_handler_can_update_settings() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.put(
             "/api/settings",
             json={**_settings(), "approval_limit": 1250},
@@ -97,7 +98,7 @@ def test_senior_handler_can_update_settings() -> None:
 
 
 def test_regular_handler_cannot_update_settings() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.put(
             "/api/settings",
             json=_settings(),
@@ -111,7 +112,7 @@ def test_regular_handler_cannot_update_settings() -> None:
 
 
 def test_senior_handler_can_create_an_approved_configuration_version() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.post(
             "/api/configuration",
             json={
@@ -134,7 +135,7 @@ def test_senior_handler_can_create_an_approved_configuration_version() -> None:
 
 
 def test_regular_handler_cannot_create_a_configuration_version() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.post(
             "/api/configuration",
             json={
@@ -153,7 +154,7 @@ def test_regular_handler_cannot_create_a_configuration_version() -> None:
 
 
 def test_a_disallowed_model_is_refused_for_a_new_configuration_version() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.post(
             "/api/configuration",
             json={
@@ -170,7 +171,7 @@ def test_a_disallowed_model_is_refused_for_a_new_configuration_version() -> None
 
 
 def test_senior_handler_can_create_an_approved_recipe_version() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.post(
             "/api/recipes",
             json={
@@ -190,7 +191,7 @@ def test_senior_handler_can_create_an_approved_recipe_version() -> None:
 
 
 def test_run_configuration_has_no_scores_and_instructions_follow_current() -> None:
-    with TestClient(_app()) as client:
+    with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         run = client.get("/api/configuration/1/run").json()
         assert set(run) == {"version", "instructions", "model", "reasoning_effort"}
         current = client.get("/api/configuration/current/run").json()

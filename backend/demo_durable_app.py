@@ -5,8 +5,12 @@ the stand-in agent service (see `agent/standin.py`) instead of deciding and
 paying synchronously in process.
 """
 
+import os
+
 from backend.main import create_app
 from backend.settings import Environment, Settings
+
+os.environ.setdefault("UNDERCOVER_API_KEY", "demo-agent-key")
 
 app = create_app(
     Settings(
@@ -16,5 +20,6 @@ app = create_app(
         log_level="WARNING",
         allow_sqlite=True,
         agent_url="http://127.0.0.1:8003",
+        api_key=os.environ["UNDERCOVER_API_KEY"],
     )
 )

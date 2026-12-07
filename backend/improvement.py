@@ -34,8 +34,8 @@ class ImprovementRepository:
     def start(self, reason: str, started_by: str) -> ImprovementRound:
         """Create one durable round using immutable startup snapshots."""
         active = self._db.fetch_one(
-            "SELECT round_id FROM improvement_rounds WHERE status NOT IN (?, ?)",
-            ("finished", "stopped"),
+            "SELECT round_id FROM improvement_rounds WHERE status NOT IN (?, ?, ?)",
+            ("finished", "stopped", "error"),
         )
         if active:
             raise ValueError(f"Improvement round {active['round_id']} is already open")
@@ -68,8 +68,8 @@ class ImprovementRepository:
         """Return the newest open round, if one exists."""
         row = self._db.fetch_one(
             "SELECT round_id FROM improvement_rounds "
-            "WHERE status NOT IN (?, ?) ORDER BY created_at DESC LIMIT 1",
-            ("finished", "stopped"),
+            "WHERE status NOT IN (?, ?, ?) ORDER BY created_at DESC LIMIT 1",
+            ("finished", "stopped", "error"),
         )
         return self.get(str(row["round_id"])) if row else None
 
@@ -96,6 +96,16 @@ class ImprovementRepository:
             "UPDATE improvement_rounds SET status = ?, updated_at = ? "
             "WHERE round_id = ?",
             ("stopped", now(), round_id),
+        )
+        return self.get(round_id)
+
+    def fail(self, round_id: str, reason: str) -> ImprovementRound:
+        """Record an unexpected improver failure as a terminal round state."""
+        self._db.execute(
+            "UPDATE improvement_rounds SET status = ?, "
+            "error_reason = ?, updated_at = ? "
+            "WHERE round_id = ? AND status NOT IN (?, ?, ?)",
+            ("error", reason, now(), round_id, "finished", "stopped", "error"),
         )
         return self.get(round_id)
 
@@ -405,7 +415,7 @@ class ImprovementRepository:
     def _require_open(self, round_id: str) -> ImprovementRound:
         """Ensure a round exists and can still accept work."""
         round_record = self.get(round_id)
-        if round_record.status in {"finished", "stopped"}:
+        if round_record.status in {"finished", "stopped", "error"}:
             raise ValueError(f"Improvement round {round_id} is {round_record.status}")
         return round_record
 
@@ -451,6 +461,7 @@ class ImprovementRepository:
             verdict_reason=row["verdict_reason"],
             cost=self.spent(str(row["round_id"])),
             progress=row["progress"],
+            error_reason=row["error_reason"],
             started_by=row["started_by"],
             thread_id=row["thread_id"],
             created_at=str(row["created_at"]),

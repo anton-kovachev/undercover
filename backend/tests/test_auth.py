@@ -18,6 +18,7 @@ def auth_settings() -> Settings:  # noqa: S105
         log_level="WARNING",
         allow_sqlite=True,
         auth_enabled=True,
+        api_key="test-agent-key",
         **{"auth_jwt_secret": "test-secret"},
     )
 
@@ -51,6 +52,60 @@ def token(email: str, subject: str = "user-1") -> str:
 def test_handler_action_requires_a_token(auth_client: TestClient) -> None:
     response = auth_client.post("/api/dispatches", json={"concurrency": 1})
     assert response.status_code == 401
+
+
+def test_handler_action_rejects_agent_key_alone(auth_client: TestClient) -> None:
+    response = auth_client.post(
+        "/api/dispatches",
+        json={"concurrency": 1},
+        headers={"X-API-Key": "test-agent-key"},
+    )
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong-key"}])
+def test_agent_route_rejects_missing_or_wrong_key(
+    auth_client: TestClient, headers: dict[str, str]
+) -> None:
+    response = auth_client.post(
+        "/api/claims/CLM-1001/events",
+        json={"kind": "test", "message": "test"},
+        headers=headers,
+    )
+    assert response.status_code == 401
+
+
+def test_agent_route_accepts_the_right_key(auth_client: TestClient) -> None:
+    response = auth_client.post(
+        "/api/claims/CLM-1001/events",
+        json={"kind": "test", "message": "test"},
+        headers={"X-API-Key": "test-agent-key"},
+    )
+    assert response.status_code == 200
+
+
+def test_shared_read_accepts_key_or_handler_but_not_neither(
+    auth_client: TestClient,
+) -> None:
+    assert auth_client.get("/api/claims/CLM-1001").status_code == 401
+    assert (
+        auth_client.get(
+            "/api/claims/CLM-1001",
+            headers={"X-API-Key": "test-agent-key"},
+        ).status_code
+        == 200
+    )
+    assert (
+        auth_client.get(
+            "/api/claims/CLM-1001",
+            headers={
+                "Authorization": (
+                    f"Bearer {token('dana.whitfield@undercover.example')}"
+                )
+            },
+        ).status_code
+        == 200
+    )
 
 
 def test_registered_handler_can_start_dispatch(auth_client: TestClient) -> None:
@@ -117,6 +172,7 @@ def _start_round_and_proposal(auth_client: TestClient) -> str:
             "change_summary": "Ask for receipts over $500",
             "reason": "Receipts were missed on several claims",
         },
+        headers={"X-API-Key": "test-agent-key"},
     )
     assert proposed.status_code == 200
     return proposed.json()["proposal_id"]
@@ -161,7 +217,10 @@ def test_a_junior_handlers_rejection_is_not_recorded(
         },
     )
 
-    response = auth_client.get(f"/api/improvement/proposals/{proposal_id}")
+    response = auth_client.get(
+        f"/api/improvement/proposals/{proposal_id}",
+        headers={"X-API-Key": "test-agent-key"},
+    )
     assert response.status_code == 200
     assert response.json()["status"] == "pending"
 
@@ -194,3 +253,12 @@ def test_only_senior_handler_can_stop_an_improvement_round(
     )
     assert response.status_code == 200
     assert response.json()["status"] == "stopped"
+
+
+@pytest.mark.parametrize("path", ["run", "retry"])
+def test_claim_run_and_retry_are_handler_actions(
+    auth_client: TestClient, path: str
+) -> None:
+    key = {"X-API-Key": "test-agent-key"}
+    url = f"/api/claims/CLM-1001/{path}"
+    assert auth_client.post(url, headers=key).status_code == 401

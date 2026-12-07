@@ -15,6 +15,25 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 MAX_POOL_SIZE = 4
+STATEMENT_TIMEOUT_MS = 60_000
+
+# Detect a silently dropped network path in about a minute instead of waiting
+# forever on a half-open socket.
+CONNECTION_SETTINGS: dict[str, Any] = {
+    "connect_timeout": 15,
+    "keepalives": 1,
+    "keepalives_idle": 20,
+    "keepalives_interval": 5,
+    "keepalives_count": 3,
+    "tcp_user_timeout": 30_000,
+}
+
+
+def connection_options(options: str | None = None) -> str:
+    """Add a server-side statement timeout to any extra startup options."""
+    timeout = f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"
+    return f"{options} {timeout}" if options else timeout
+
 
 _pools: dict[tuple[str, str | None], ConnectionPool[Any]] = {}
 
@@ -30,10 +49,20 @@ def get_pool(
             "autocommit": True,
             "prepare_threshold": 0,
             "row_factory": dict_row,
+            "options": connection_options(options),
+            **CONNECTION_SETTINGS,
         }
-        if options:
-            kwargs["options"] = options
-        pool = ConnectionPool(database_url, max_size=max_size, kwargs=kwargs, open=True)
-        pool.wait()
+        pool = ConnectionPool(
+            database_url,
+            max_size=max_size,
+            kwargs=kwargs,
+            open=True,
+            check=ConnectionPool.check_connection,
+            max_lifetime=1800,
+            max_idle=300,
+            timeout=20,
+            reconnect_timeout=60,
+        )
+        pool.wait(timeout=30)
         _pools[key] = pool
     return pool

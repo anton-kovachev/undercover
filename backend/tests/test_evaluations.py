@@ -18,7 +18,7 @@ def test_tiny_evaluation_creates_isolated_copies() -> None:
         claim.copy_claim_id.startswith(evaluation.evaluation_id)
         for claim in evaluation.claims
     )
-    assert db.fetch_one("SELECT COUNT(*) AS n FROM claims")["n"] == 30  # type: ignore[index]
+    assert db.fetch_one("SELECT COUNT(*) AS n FROM claims")["n"] == 31  # type: ignore[index]
     db.close()
 
 
@@ -57,8 +57,11 @@ def test_evaluation_routes_create_and_list_without_queue_mutation(tmp_path) -> N
         backend_url="http://testserver",
         log_level="WARNING",
         allow_sqlite=True,
+        api_key="test-agent-key",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(
+        create_app(settings), headers={"X-API-Key": "test-agent-key"}
+    ) as client:
         before = client.get("/api/claims").json()
         response = client.post(
             "/api/evaluations",

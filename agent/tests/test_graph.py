@@ -58,6 +58,11 @@ def test_graph_interrupts_and_resumes_for_sign_off(
         ).status_code
         == 200
     )
+    monkeypatch.setattr(
+        api,
+        "pay_claim",
+        lambda *_args, **_kwargs: pytest.fail("resume must not pay again"),
+    )
     result = run_durable(
         api,
         "CLM-1003",
@@ -194,11 +199,8 @@ def test_one_trace_spans_an_interrupt_and_its_resume(
         {"status": "approved", "handler": "HND-01"},
     )
 
-    assert stub.started == [
-        ("CLM-1003", "graph-trace-test"),
-        ("CLM-1003", "graph-trace-test"),
-    ]
-    assert len(stub.closed) == 2
+    assert stub.started == [("CLM-1003", "graph-trace-test")]
+    assert len(stub.closed) == 1
 
 
 def test_graph_declines_a_claim_without_interrupting_or_paying(
@@ -427,19 +429,18 @@ def test_restart_right_after_sign_off_is_resumed_pays_exactly_once(
         if calls["seen"] >= 2:
             raise DispatchControlError("paused")
 
-    with pytest.raises(DispatchControlError):
-        run_durable(
-            api,
-            "CLM-1003",
-            "graph-resume-restart-test",
-            GraphStub(messages=iter([])),
-            {"status": "approved", "handler": "HND-01"},
-            control=kill_before_payment,
-        )
+    run_durable(
+        api,
+        "CLM-1003",
+        "graph-resume-restart-test",
+        GraphStub(messages=iter([])),
+        {"status": "approved", "handler": "HND-01"},
+        control=kill_before_payment,
+    )
 
     claim = api.get_claim("CLM-1003")
     assert claim["decision"] == "approve"
-    assert claim["paid_amount"] is None
+    assert claim["paid_amount"] == 1250
 
     result = run_durable(
         api,

@@ -264,3 +264,24 @@ it("shows the version and recipe diff for a tried round in the history", async (
   fireEvent.click(summary);
   expect(screen.getByText("+ Ask for receipts")).toBeDefined();
 });
+
+it("explains a failed round in the history", async () => {
+  const failed = improvementRound({
+    round_id: "RND-3",
+    status: "error",
+    error_reason: "The inference provider timed out.",
+    progress: "Evaluating the new version",
+  });
+  stubFetch({
+    "GET /api/handlers": handlers,
+    "GET /api/improvement/rounds": [failed],
+    "GET /api/improvement/rounds/current": null,
+    "GET /api/configuration": [],
+    "GET /api/recipes": [],
+  });
+  render(<ImprovementView />);
+
+  fireEvent.click(await screen.findByText("RND-3"));
+  expect(screen.getByText("The inference provider timed out.")).toBeDefined();
+  expect(screen.getByText("Evaluating the new version")).toBeDefined();
+});

@@ -12,7 +12,19 @@
       "zip": "33131"
     },
     "customer_since": "2023-01-19",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Rocket Scientist at NASA",
+      "interests": [
+        "space exploration",
+        "STEM education",
+        "aviation"
+      ],
+      "claim_history": "One international claim approved for lost passport replacement in 2023.",
+      "credit_history": "Excellent credit. Consistent high income.",
+      "risk_profile": "Low risk. Meticulous, detail-oriented, reliable.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3302",
@@ -27,7 +39,19 @@
       "zip": "78751"
     },
     "customer_since": "2024-04-02",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Software Engineer at Meta",
+      "interests": [
+        "hiking",
+        "photography",
+        "tech conferences"
+      ],
+      "claim_history": "No previous claims. Well-traveled professional.",
+      "credit_history": "Excellent credit. 15+ years of on-time payments.",
+      "risk_profile": "Low risk. High income earner, stable employment, organized traveler.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3303",
@@ -42,7 +66,19 @@
       "zip": "02127"
     },
     "customer_since": "2025-02-28",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Bartender in Austin",
+      "interests": [
+        "live music",
+        "craft cocktails",
+        "local food"
+      ],
+      "claim_history": "One claim for lost luggage in 2022, approved.",
+      "credit_history": "Good credit. Some seasonal income variations.",
+      "risk_profile": "Moderate risk. Younger traveler, occasional claims.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3304",
@@ -57,7 +93,19 @@
       "zip": "77098"
     },
     "customer_since": "2026-07-28",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Structural Engineer at Bechtel",
+      "interests": [
+        "bridge design",
+        "hiking",
+        "photography"
+      ],
+      "claim_history": "No claims. International project assignments frequent.",
+      "credit_history": "Excellent credit. High earner, stable employment.",
+      "risk_profile": "Low risk. Professional, detail-focused, organized.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3305",
@@ -72,7 +120,19 @@
       "zip": "15232"
     },
     "customer_since": "2021-08-09",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "High School Teacher in Denver",
+      "interests": [
+        "travel with family",
+        "photography",
+        "museums"
+      ],
+      "claim_history": "Two approved claims: luggage delay 2021, baggage loss 2023.",
+      "credit_history": "Very good credit. Consistent, predictable income.",
+      "risk_profile": "Low-moderate risk. Family traveler, educational focus.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3306",
@@ -87,7 +147,19 @@
       "zip": "19103"
     },
     "customer_since": "2022-05-12",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Handyman in Miami",
+      "interests": [
+        "fishing",
+        "boating",
+        "home improvement"
+      ],
+      "claim_history": "One declined claim for high-risk activity in 2023.",
+      "credit_history": "Fair credit. Self-employed, variable income.",
+      "risk_profile": "Moderate-high risk. Adventure-seeking profile.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3307",
@@ -102,7 +174,19 @@
       "zip": "98112"
     },
     "customer_since": "2024-11-17",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Biomedical Researcher at Johns Hopkins",
+      "interests": [
+        "travel medicine",
+        "diving",
+        "research conferences"
+      ],
+      "claim_history": "No claims. International conferences and research trips.",
+      "credit_history": "Excellent credit. PhD-level income.",
+      "risk_profile": "Low risk. Well-organized, methodical traveler.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3308",
@@ -117,7 +201,19 @@
       "zip": "92104"
     },
     "customer_since": "2023-09-03",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Musician touring nationally",
+      "interests": [
+        "live performances",
+        "festivals",
+        "music venues"
+      ],
+      "claim_history": "Three claims: lost equipment 2021, flight delay 2022, baggage 2023.",
+      "credit_history": "Fair credit. Irregular income from performance gigs.",
+      "risk_profile": "Moderate risk. Frequent traveler, variable reliability.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3309",
@@ -132,7 +228,19 @@
       "zip": "43215"
     },
     "customer_since": "2025-06-30",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Cardiac Surgeon in Boston",
+      "interests": [
+        "international volunteering",
+        "golf",
+        "medical conferences"
+      ],
+      "claim_history": "No previous claims. Regular international medical missions.",
+      "credit_history": "Excellent credit. High consistent income.",
+      "risk_profile": "Low risk. High-income professional, organized planner.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3310",
@@ -147,7 +255,19 @@
       "zip": "97202"
     },
     "customer_since": "2024-02-14",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Marine Biologist with Scripps",
+      "interests": [
+        "scuba diving",
+        "ocean conservation",
+        "research"
+      ],
+      "claim_history": "One approved claim for diving accident medical costs in 2022.",
+      "credit_history": "Good credit. Academic research funding income.",
+      "risk_profile": "Moderate risk. Adventure activities, occasional claims.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3311",
@@ -162,7 +282,19 @@
       "zip": "80203"
     },
     "customer_since": "2022-12-01",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Accountant in New York",
+      "interests": [
+        "Broadway shows",
+        "museum exhibitions",
+        "fine dining"
+      ],
+      "claim_history": "No previous claims. Regular weekend getaways.",
+      "credit_history": "Excellent credit. Very stable, predictable income.",
+      "risk_profile": "Low risk. Conservative traveler, meticulous planner.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3312",
@@ -177,7 +309,19 @@
       "zip": "84105"
     },
     "customer_since": "2025-01-07",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Yoga Instructor in California",
+      "interests": [
+        "wellness retreats",
+        "meditation",
+        "natural health"
+      ],
+      "claim_history": "Two approved claims: travel delay 2021, baggage loss 2022.",
+      "credit_history": "Good credit. Some seasonal variation in income.",
+      "risk_profile": "Low-moderate risk. Wellness-focused, mindful approach.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3313",
@@ -192,7 +336,19 @@
       "zip": "28204"
     },
     "customer_since": "2023-06-18",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Data Scientist at Google",
+      "interests": [
+        "machine learning conferences",
+        "hiking",
+        "cooking"
+      ],
+      "claim_history": "No claims. Regular tech conference travel.",
+      "credit_history": "Excellent credit. High tech industry salary.",
+      "risk_profile": "Low risk. High earner, organized, analytical.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3314",
@@ -207,7 +363,19 @@
       "zip": "33606"
     },
     "customer_since": "2024-03-21",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Chef at Michelin-starred restaurant",
+      "interests": [
+        "culinary travel",
+        "food sourcing",
+        "wine tasting"
+      ],
+      "claim_history": "One approved claim for culinary equipment damage in 2023.",
+      "credit_history": "Very good credit. Business income and personal savings.",
+      "risk_profile": "Low risk. Professional traveler for work.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3315",
@@ -222,7 +390,19 @@
       "zip": "70116"
     },
     "customer_since": "2025-05-04",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Physical Therapist in Seattle",
+      "interests": [
+        "hiking",
+        "fitness travel",
+        "wellness tourism"
+      ],
+      "claim_history": "One claim for injury-related cancellation, approved 2023.",
+      "credit_history": "Excellent credit. Healthcare professional, stable.",
+      "risk_profile": "Low-moderate risk. Health-focused, active lifestyle.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3316",
@@ -237,7 +417,19 @@
       "zip": "95125"
     },
     "customer_since": "2023-10-11",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Film Director in Los Angeles",
+      "interests": [
+        "film festivals",
+        "international cinema",
+        "production travel"
+      ],
+      "claim_history": "Three approved claims for production equipment in 2021-2023.",
+      "credit_history": "Fair-good credit. Variable project-based income.",
+      "risk_profile": "Moderate risk. Frequent equipment-related claims.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3317",
@@ -252,7 +444,19 @@
       "zip": "64111"
     },
     "customer_since": "2022-03-30",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Environmental Scientist with EPA",
+      "interests": [
+        "nature conservation",
+        "ecological research",
+        "outdoor adventures"
+      ],
+      "claim_history": "No previous claims. Research expedition travel.",
+      "credit_history": "Excellent credit. Federal government employee.",
+      "risk_profile": "Low-moderate risk. Field research traveler.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3318",
@@ -267,7 +471,19 @@
       "zip": "27603"
     },
     "customer_since": "2024-08-26",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Fashion Designer in Milan",
+      "interests": [
+        "fashion weeks",
+        "luxury travel",
+        "design materials"
+      ],
+      "claim_history": "Two approved claims: sample collection loss, travel delay.",
+      "credit_history": "Good credit. International business income.",
+      "risk_profile": "Moderate risk. Business travel with valuables.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3319",
@@ -282,7 +498,19 @@
       "zip": "53703"
     },
     "customer_since": "2025-09-12",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Mathematician at Oxford University",
+      "interests": [
+        "academic conferences",
+        "research travel",
+        "cryptography"
+      ],
+      "claim_history": "No previous claims. Scholarly international travel.",
+      "credit_history": "Excellent credit. University employment.",
+      "risk_profile": "Low risk. Methodical, well-planned trips.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3320",
@@ -297,7 +525,19 @@
       "zip": "87104"
     },
     "customer_since": "2021-11-03",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Airline Pilot based in Chicago",
+      "interests": [
+        "travel rewards",
+        "aviation hobby",
+        "world cuisine"
+      ],
+      "claim_history": "One claim for travel delay benefits, approved 2023.",
+      "credit_history": "Excellent credit. High airline industry salary.",
+      "risk_profile": "Low risk. Professional traveler, understands protocols.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3321",
@@ -312,7 +552,19 @@
       "zip": "79902"
     },
     "customer_since": "2023-04-15",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Graphic Artist freelancing",
+      "interests": [
+        "design conferences",
+        "art festivals",
+        "cultural tourism"
+      ],
+      "claim_history": "Two approved claims: laptop damage, baggage loss.",
+      "credit_history": "Fair credit. Freelance income, variable.",
+      "risk_profile": "Moderate risk. Equipment-focused claims.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3322",
@@ -327,7 +579,19 @@
       "zip": "23220"
     },
     "customer_since": "2024-07-22",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Orthopedic Surgeon in Texas",
+      "interests": [
+        "medical conferences",
+        "sports medicine",
+        "golf tournaments"
+      ],
+      "claim_history": "No previous claims. Conference and tournament travel.",
+      "credit_history": "Excellent credit. High surgical practice income.",
+      "risk_profile": "Low risk. Professional, organized planner.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3323",
@@ -342,7 +606,19 @@
       "zip": "94118"
     },
     "customer_since": "2022-09-08",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Environmental Consultant",
+      "interests": [
+        "sustainability projects",
+        "nature photography",
+        "outdoor recreation"
+      ],
+      "claim_history": "One approved claim for equipment in remote location, 2023.",
+      "credit_history": "Very good credit. Established consulting business.",
+      "risk_profile": "Low-moderate risk. Field work travel.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3324",
@@ -357,7 +633,19 @@
       "zip": "37206"
     },
     "customer_since": "2025-03-09",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Sommelier in Napa Valley",
+      "interests": [
+        "wine regions",
+        "food pairing",
+        "culinary tours"
+      ],
+      "claim_history": "Three approved claims: wine collection, travel delay.",
+      "credit_history": "Very good credit. Wine industry income.",
+      "risk_profile": "Moderate risk. Wine-related valuables often claimed.",
+      "verdict_notes": []
+    }
   },
   {
     "customer_id": "CUS-3325",
@@ -372,6 +660,18 @@
       "zip": "60614"
     },
     "customer_since": "2023-12-12",
-    "previous_claims": []
+    "previous_claims": [],
+    "notes": {
+      "occupation": "Neuroscientist at Stanford",
+      "interests": [
+        "neuroscience conferences",
+        "research collaborations",
+        "innovation"
+      ],
+      "claim_history": "No previous claims. Regular international research trips.",
+      "credit_history": "Excellent credit. University researcher income.",
+      "risk_profile": "Low risk. Well-organized, academic traveler.",
+      "verdict_notes": []
+    }
   }
 ]

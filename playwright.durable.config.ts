@@ -12,7 +12,10 @@ export default defineConfig({
   outputDir: "e2e-durable/test-results",
   reporter: "list",
   workers: 1,
-  use: { baseURL: `http://localhost:${String(DASHBOARD_PORT)}` },
+  use: {
+    baseURL: `http://localhost:${String(DASHBOARD_PORT)}`,
+    extraHTTPHeaders: { "X-API-Key": "test-agent-key" },
+  },
   webServer: [
     {
       command: `uv run -m uvicorn agent.standin:app --port ${String(STAND_IN_PORT)}`,
@@ -21,6 +24,7 @@ export default defineConfig({
       env: {
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         DURABLE_CHECKPOINTER: "memory",
+        UNDERCOVER_API_KEY: "test-agent-key",
         LANGFUSE_PUBLIC_KEY: "",
         LANGFUSE_SECRET_KEY: "",
       },
@@ -34,6 +38,7 @@ export default defineConfig({
         DATABASE_URL: "",
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         UNDERCOVER_AGENT: `http://127.0.0.1:${String(STAND_IN_PORT)}`,
+        UNDERCOVER_API_KEY: "test-agent-key",
         LANGFUSE_PUBLIC_KEY: "",
         LANGFUSE_SECRET_KEY: "",
       },

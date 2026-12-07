@@ -16,19 +16,16 @@ from langgraph.types import Command
 from agent.api import BackendApi, BackendError
 
 MAX_LOGGED_CHARACTERS = 500
+MAX_REASONING_CHARACTERS = 4000
 MODEL_CALL_LIMIT = 25
 TOOL_RETRIES = 2
 
 ToolHandler = Callable[[ToolCallRequest], ToolMessage | Command[Any]]
 
 
-def clip(text: str) -> str:
+def clip(text: str, limit: int = MAX_LOGGED_CHARACTERS) -> str:
     """Keep a log line short."""
-    return (
-        text
-        if len(text) <= MAX_LOGGED_CHARACTERS
-        else text[:MAX_LOGGED_CHARACTERS] + "..."
-    )
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
 def reasoning(message: AIMessage) -> str | None:
@@ -56,7 +53,11 @@ class StepLoggingMiddleware(AgentMiddleware):
         if isinstance(message, AIMessage):
             trace = reasoning(message)
             if trace is not None:
-                self._api.record_event(self._claim_id, "agent_reasoning", clip(trace))
+                self._api.record_event(
+                    self._claim_id,
+                    "agent_reasoning",
+                    clip(trace, MAX_REASONING_CHARACTERS),
+                )
 
     def wrap_tool_call(
         self, request: ToolCallRequest, handler: ToolHandler

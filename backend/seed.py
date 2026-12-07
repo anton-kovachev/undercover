@@ -50,6 +50,15 @@ def seed(db: Database, data_dir: Path) -> None:
     )
     claims = ClaimRepository(db, EventRepository(db), SourceRepository(db))
     claim_records: list[Record] = _read(data_dir, "claims.json")
+    security_dir = data_dir / "security"
+    if security_dir.exists():
+        for kind, file_name, id_field in (
+            (POLICIES, "policies.json", "policy_id"),
+            (CUSTOMERS, "customers.json", "customer_id"),
+        ):
+            for record in _read(security_dir, file_name):
+                store.save(kind, record[id_field], record)
+        claim_records.extend(_read(security_dir, "claims.json"))
     for claim in claim_records:
         claims.add_if_missing(claim)
     evaluation_data = data_dir / "evals"

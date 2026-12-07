@@ -10,6 +10,7 @@ const TONES: Record<string, StatusTone> = {
   waiting_for_change_approval: "pending",
   waiting_for_recipe_approval: "pending",
   stopped: "bad",
+  error: "bad",
   archived: "neutral",
 };
 

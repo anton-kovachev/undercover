@@ -25,8 +25,12 @@ class FakeApi:
     def get_queue_run(self, run_id: str) -> dict[str, Any]:
         return {"run_id": run_id, "todos": self.claims}
 
-    def start_claim(self, claim_id: str) -> None:
-        del claim_id
+    def start_claim(self, claim_id: str) -> dict[str, Any]:
+        for claim in self.claims:
+            if claim["claim_id"] == claim_id:
+                claim["thread_id"] = f"{claim_id}-persisted"
+                return {"thread_id": claim["thread_id"]}
+        raise AssertionError(f"unknown claim {claim_id}")
 
     def start_run_claim(self, run_id: str, claim_id: str) -> None:
         del run_id, claim_id
@@ -79,6 +83,29 @@ def test_dispatcher_respects_max_concurrency() -> None:
 
     assert maximum <= 2
     assert len(result["results"]) == 5
+
+
+def test_dispatcher_uses_the_thread_id_persisted_by_start_claim() -> None:
+    """A fresh claim worker must use the backend-owned checkpoint key."""
+    fake = FakeApi()
+    observed: list[str] = []
+
+    def worker(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
+        del claim_id, model
+        observed.append(thread_id)
+        return "done"
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=worker,
+    )
+    graph.invoke(
+        {"run_id": "RUN-1", "concurrency": 1, "claims": [], "results": []},
+        config={"max_concurrency": 1},
+    )
+
+    assert observed == [f"CLM-{index}-persisted" for index in range(5)]
 
 
 class BreakerApi(FakeApi):

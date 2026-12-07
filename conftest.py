@@ -10,14 +10,16 @@ from backend.settings import Environment, Settings
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     """Settings for an in-memory database."""
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "test-agent-key")
     return Settings(
         environment=Environment.LOCAL,
         database_path=":memory:",
         backend_url="http://testserver",
         log_level="WARNING",
         allow_sqlite=True,
+        api_key="test-agent-key",
     )
 
 
@@ -38,6 +40,7 @@ def durable_app(settings: Settings) -> FastAPI:
         agent_url="http://agent.test",
         database_url=settings.database_url,
         allow_sqlite=settings.allow_sqlite,
+        api_key=settings.api_key,
     )
     return create_app(
         durable_settings,
@@ -47,9 +50,10 @@ def durable_app(settings: Settings) -> FastAPI:
 
 
 @pytest.fixture
-def client(app: FastAPI) -> Iterator[TestClient]:
+def client(app: FastAPI, settings: Settings) -> Iterator[TestClient]:
     """A client whose app has started and seeded its database."""
     with TestClient(app) as test_client:
+        test_client.headers.update({"X-API-Key": settings.api_key})
         yield test_client
 
 
@@ -57,6 +61,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 def durable_client(durable_app: FastAPI) -> Iterator[TestClient]:
     """A client whose app uses durable sign-off transitions."""
     with TestClient(durable_app) as test_client:
+        test_client.headers.update({"X-API-Key": durable_app.state.settings.api_key})
         yield test_client
 
 

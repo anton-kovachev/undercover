@@ -134,6 +134,7 @@ export function improvementRound(
     verdict_reason: null,
     cost: 0.25,
     progress: null,
+    error_reason: null,
     created_at: "2026-03-01T10:00:00Z",
     updated_at: "2026-03-01T11:00:00Z",
     ...overrides,

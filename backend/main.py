@@ -1,14 +1,26 @@
 """The UnderCover backend."""
 
+import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from mangum import Mangum
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
+from starlette.types import Scope
 
 from backend.database import Database
+from backend.dependencies import SharedAccessDep
 from backend.routes import (
     agent,
     breakers,
@@ -38,7 +50,22 @@ from backend.settings import DATA_DIR, Settings, load_settings
 from backend.workflow import WorkflowError
 
 
-def create_app(
+class DashboardFiles(StaticFiles):
+    """Serve the dashboard shell for client-side routes not built as files."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            if error.status_code != HTTPStatus.NOT_FOUND:
+                raise
+            response = Response(status_code=HTTPStatus.NOT_FOUND)
+        if response.status_code == HTTPStatus.NOT_FOUND:
+            return await super().get_response("index.html", scope)
+        return response
+
+
+def create_app(  # noqa: C901, PLR0915
     settings: Settings | None = None,
     runner: AgentRunner = run_real_agent,
     resume_runner: ResumeRunner | None = None,
@@ -74,8 +101,10 @@ def create_app(
     app.state.dispatch_runner = dispatch_runner
     app.state.resume_dispatch_runner = resume_dispatch_runner
     app.state.durable = bool(settings.agent_url)
-    app.state.resume_runner = resume_runner or (
-        resume_durable_agent if settings.agent_url else None
+    app.state.resume_runner = (
+        None
+        if os.getenv("AWS_LAMBDA_FUNCTION_NAME")
+        else resume_runner or (resume_durable_agent if settings.agent_url else None)
     )
     app.include_router(harness.router)
     app.include_router(breakers.router)
@@ -107,7 +136,71 @@ def create_app(
         """Check that the backend is running."""
         return {"status": "ok"}
 
+    @app.get("/api/agent/openapi.json", operation_id="agent_openapi")
+    def agent_openapi(_: SharedAccessDep) -> dict[str, object]:
+        """Return the claim agent's operations for an API Gateway."""
+        allowed = {
+            "get_claim",
+            "get_policy",
+            "get_claim_history",
+            "search_knowledge",
+            "get_knowledge_section",
+            "calculate_payout",
+            "record_decision",
+            "pay_claim",
+        }
+        schema = get_openapi(
+            title="UnderCover Agent API",
+            version="1.0.0",
+            routes=app.routes,
+        )
+        paths = schema.get("paths", {})
+        if isinstance(paths, dict):
+            filtered: dict[str, object] = {}
+            for path, operations in paths.items():
+                if not isinstance(operations, dict):
+                    continue
+                selected = {
+                    method: operation
+                    for method, operation in operations.items()
+                    if isinstance(operation, dict)
+                    and operation.get("operationId") in allowed
+                }
+                if selected:
+                    filtered[path] = selected
+            schema["paths"] = filtered
+        schema.pop("servers", None)
+        return schema
+
+    @app.api_route(
+        "/api/{path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        include_in_schema=False,
+    )
+    def unknown_api_path(path: str) -> JSONResponse:
+        """Return JSON for unknown API paths when the dashboard is mounted."""
+        del path
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    dashboard_dir = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
+    if dashboard_dir.is_dir():
+        app.mount(
+            "/",
+            DashboardFiles(directory=dashboard_dir, html=True),
+            name="dashboard",
+        )
+
     return app
 
 
 app = create_app()
+_mangum_handler = Mangum(app, lifespan="off")
+
+
+def handler(event: dict[str, Any], context: Any) -> Any:
+    """Handle a Lambda request even after a test client closed its event loop."""
+    try:
+        asyncio.get_event_loop()
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+    return _mangum_handler(event, context)

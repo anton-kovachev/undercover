@@ -176,10 +176,10 @@ backend.
 
 ### Done when
 
-- [ ] `uv run pytest backend/tests agent/tests -q` passes, including the new
+- [x] `uv run pytest backend/tests agent/tests -q` passes, including the new
       auth tests.
-- [ ] `npm run check:python` is green at its coverage threshold.
-- [ ] `npm run check:ts` is green (no dashboard code changes expected this
+- [x] `npm run check:python` is green at its coverage threshold.
+- [x] `npm run check:ts` is green (no dashboard code changes expected this
       phase, but confirming no regression).
 - [ ] `npm run e2e` and `npm run e2e:durable` are green (the Playwright test
       backends will need the same fixed test key wired into their config).
@@ -247,9 +247,9 @@ not for seeding.
 
 ### Done when
 
-- [ ] `uv run pytest backend/tests agent/tests -q` passes, including the new
+- [x] `uv run pytest backend/tests agent/tests -q` passes, including the new
       screening tests.
-- [ ] `npm run check:python` is green at its coverage threshold.
+- [x] `npm run check:python` is green at its coverage threshold.
 - [ ] After one `npm run seed` with `npm run dev` running on the default
       model, a dispatch refers CLM-1901 with the check's reason (shown on
       the dashboard's claim page) and decides the other claims as before.
@@ -313,9 +313,9 @@ rule needs to hold before Lambda, not only in the dashboard's UI.
 
 ### Done when
 
-- [ ] `uv run pytest backend/tests agent/tests -q` passes, including the new
+- [x] `uv run pytest backend/tests agent/tests -q` passes, including the new
       OpenAPI-document and payment-ordering tests.
-- [ ] `npm run check:python` and `npm run check:ts` are green.
+- [x] `npm run check:python` and `npm run check:ts` are green.
 - [ ] `npm run e2e` and `npm run e2e:durable` are green (particularly the
       sign-off and payment coverage in `e2e/claims.spec.ts` and
       `e2e-durable/durable.spec.ts`).
@@ -376,10 +376,13 @@ Function URL, with Supabase reached through its transaction pooler, while
    unchanged for the laptop, `development` and a plain web server. The
    deployed function's `DATABASE_URL` points at Supabase's port 6543
    (transaction pooler), set when the function's environment is configured.
-7. Confirm the backend runs on only `DATABASE_URL`, `VITE_SUPABASE_URL` and
-   `UNDERCOVER_API_KEY` by checking every other `os.getenv`/`Settings`
-   field has a default or is only read by code that can't run on Lambda
-   (the agent's own process, `npm run dev`'s other services).
+7. Confirm the backend runs on only `DATABASE_URL`, `SUPABASE_URL`,
+   `NEXT_PUBLIC_SUPABASE_URL` and `UNDERCOVER_API_KEY` by checking every
+   other `os.getenv`/`Settings` field has a default or is only read by code
+   that can't run on Lambda (the agent's own process, `npm run dev`'s other
+   services). `SUPABASE_URL` is preferred for server-side authentication and
+   `NEXT_PUBLIC_SUPABASE_URL` is the compatible public fallback; do not
+   introduce or require `VITE_SUPABASE_URL`.
 8. Update `docs/TECH_STACK.md` with a Deployment section: the build
    command and output folder, what the package contains, the Lambda
    handler's name, the command a plain web server runs, and the Lambda
@@ -396,9 +399,9 @@ Function URL, with Supabase reached through its transaction pooler, while
 
 ### Done when
 
-- [ ] `uv run pytest backend/tests agent/tests -q` passes, including the new
+- [x] `uv run pytest backend/tests agent/tests -q` passes, including the new
       Lambda-handler and connection tests.
-- [ ] The server-group import check passes in `npm run check`.
+- [x] The server-group import check passes in `npm run check`.
 - [ ] `npm run check` is green end to end, with `.env` moved out of the way
       for the parts of it that must not read it.
 - [ ] After the dashboard is built, the backend started on its own with
@@ -411,6 +414,24 @@ Function URL, with Supabase reached through its transaction pooler, while
       `docs/STATUS.md` and `data/README.md` describe the product as it now
       is.
 - [ ] Commit.
+
+## Automated gap closure
+
+The following implementation and test gaps found during the review were
+closed after the four phases:
+
+- Screening usage is recorded for every screening attempt, including provider
+  responses without token metadata; those calls are recorded with zero
+  provider-reported tokens and cost.
+- Focused tests cover flagged and normal screening, three-attempt screening
+  failure, CLM-1901 queue seeding and evaluation exclusion, over-limit payment
+  ordering, static dashboard route fallback, documented Supabase URL
+  precedence/fallback, and the no-second-payment resume path.
+- The required `data/customers.json` seed file was restored so the application
+  and test suite can start.
+
+These automated checks do not replace the live model, Supabase, Lambda
+packaging, uvicorn/Playwright and spend checks below.
 
 ## After all four phases
 

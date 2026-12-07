@@ -10,13 +10,25 @@ the product itself. Point it at a disposable scratch database, for example:
 """
 
 import os
+from collections.abc import Iterator
+from typing import cast
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
+from agent import graph as graph_module
+from agent.api import BackendApi
+from agent.graph import run_durable
+from agent.screening import Screening, ScreeningOutcome
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.database import Database
+from backend.main import create_app
 from backend.seed import seed
-from backend.settings import DATA_DIR
+from backend.settings import DATA_DIR, Environment, Settings
 
 DATABASE_URL = os.getenv("POSTGRES_INTEGRATION_TEST_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -34,6 +46,52 @@ def postgres_db() -> Database:
     db = Database(DATABASE_URL, durable=True)
     seed(db, DATA_DIR)
     return db
+
+
+@pytest.fixture
+def postgres_client() -> Iterator[TestClient]:
+    """A real app client sharing the disposable PostgreSQL database."""
+    settings = Settings(
+        environment=Environment.LOCAL,
+        database_path=DATABASE_URL,
+        backend_url="http://testserver",
+        log_level="WARNING",
+        agent_url="http://agent.test",
+        database_url=DATABASE_URL,
+        allow_sqlite=False,
+        api_key="postgres-test-key",
+    )
+    app: FastAPI = create_app(settings, runner=lambda claim_id, thread_id: None)
+    with TestClient(app) as client:
+        client.headers.update({"X-API-Key": settings.api_key})
+        yield client
+
+
+class GraphStub(GenericFakeChatModel):
+    """A deterministic claim model for the PostgreSQL recovery test."""
+
+    def bind_tools(self, tools: object, **kwargs: object) -> "GraphStub":
+        del tools, kwargs
+        return self
+
+
+def _decision_message(claim_id: str, payout: float) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "submit_decision",
+                "args": {
+                    "claim_id": claim_id,
+                    "decision": "approve",
+                    "payout": payout,
+                    "reason": "Covered by the policy.",
+                    "policy_section": "Section 1",
+                },
+                "id": "postgres-decision",
+            }
+        ],
+    )
 
 
 def test_seeding_and_reading_claims_round_trips_through_postgres(
@@ -79,6 +137,74 @@ def test_a_postgres_checkpointer_can_be_built_and_reused(
     first = _checkpointer()
     second = _checkpointer()
     assert first is second
+
+
+def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
+    postgres_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rebuilt PostgresSaver resumes the same interrupted claim thread."""
+    monkeypatch.delenv("DURABLE_CHECKPOINTER", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    graph_module._postgres_savers.clear()
+    monkeypatch.setattr(
+        graph_module,
+        "screen_claim",
+        lambda claim, llm: ScreeningOutcome(
+            Screening(reason="No instruction.", instructions_found=False),
+            [],
+        ),
+    )
+    api = BackendApi(cast(httpx.Client, postgres_client))
+    started = api.start_claim("CLM-1003")
+    thread_id = str(started["thread_id"])
+
+    first = run_durable(
+        api,
+        "CLM-1003",
+        thread_id,
+        GraphStub(messages=iter([_decision_message("CLM-1003", 1250)])),
+        screening_llm=GraphStub(messages=iter([])),
+    )
+    assert first == "Waiting for handler sign-off."
+    assert api.get_claim("CLM-1003")["attempt_count"] == 1
+
+    graph_module._postgres_savers.clear()
+    state = graph_module.build_graph(
+        api,
+        GraphStub(messages=iter([])),
+        thread_id=thread_id,
+        screening_llm=GraphStub(messages=iter([])),
+    ).get_state({"configurable": {"thread_id": thread_id}})
+    assert state.next == ("approval",)
+    assert state.values["claim_id"] == "CLM-1003"
+
+    rejected = postgres_client.post(
+        "/api/claims/CLM-1003/reject-sign-off",
+        json={"handler_id": "HND-01", "note": "Use the documented hotel limit."},
+    )
+    assert rejected.status_code == 200
+
+    result = run_durable(
+        api,
+        "CLM-1003",
+        thread_id,
+        GraphStub(messages=iter([_decision_message("CLM-1003", 900)])),
+        {
+            "status": "rejected",
+            "handler": "HND-01",
+            "rejection_note": "Use the documented hotel limit.",
+        },
+        screening_llm=GraphStub(messages=iter([])),
+    )
+    claim = api.get_claim("CLM-1003")
+    assert result == "The claim was approved and paid."
+    assert claim["attempt_count"] == 1
+    assert claim["thread_id"] == thread_id
+    assert claim["paid_amount"] == 900
+
+    payments = postgres_client.get("/api/claims/CLM-1003").json()["paid_amount"]
+    assert payments == 900
 
 
 def test_the_shared_pool_blocks_rather_than_errors_past_its_budget(

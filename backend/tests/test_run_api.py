@@ -9,7 +9,7 @@ def test_run_starts_the_agent_in_the_background(settings: Settings) -> None:
     app = create_app(
         settings, runner=lambda claim, thread: runs.append((claim, thread))
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-API-Key": "test-agent-key"}) as client:
         response = client.post("/api/claims/CLM-1001/run")
         assert response.status_code == 200
         body = response.json()
@@ -40,7 +40,7 @@ def test_provider_failure_has_an_error_status_and_can_retry(
     app = create_app(
         settings, runner=lambda claim, thread: runs.append((claim, thread))
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-API-Key": "test-agent-key"}) as client:
         assert client.post("/api/claims/CLM-1001/start").status_code == 200
         failed = client.post(
             "/api/claims/CLM-1001/error",
@@ -69,7 +69,7 @@ def test_bulk_retry_resets_failed_claims_and_starts_one_dispatch(
             dispatches.append(concurrency) or {"status": "started", "run_id": "RUN-1"}
         ),
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-API-Key": "test-agent-key"}) as client:
         assert client.post("/api/claims/CLM-1001/start").status_code == 200
         assert (
             client.post(
@@ -100,7 +100,7 @@ def test_individual_retry_runs_only_the_requested_claim(settings: Settings) -> N
         settings,
         runner=lambda claim, thread: runs.append((claim, thread)),
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-API-Key": "test-agent-key"}) as client:
         for claim_id in ("CLM-1001", "CLM-1002"):
             assert client.post(f"/api/claims/{claim_id}/start").status_code == 200
             assert (

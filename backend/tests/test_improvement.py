@@ -140,4 +140,14 @@ def test_round_cost_sums_improver_evaluation_and_judge_spend() -> None:
     )
     total = improvement.get(round_record.round_id).cost
     assert total == pytest.approx(improver_only_cost + budget * 0.7)
-    assert total >= budget
+
+
+def test_unexpected_round_failure_is_terminal_and_visible() -> None:
+    _, improvement, _ = _repositories()
+    round_record = improvement.start("Try", "H-1")
+
+    failed = improvement.fail(round_record.round_id, "The model timed out")
+
+    assert failed.status == "error"
+    assert failed.error_reason == "The model timed out"
+    assert improvement.current() is None

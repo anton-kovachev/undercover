@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 def test_queue_lists_every_claim_as_waiting(client: TestClient) -> None:
     claims = client.get("/api/claims").json()
-    assert len(claims) == 25
+    assert len(claims) == 26
     assert {claim["status"] for claim in claims} == {"waiting"}
     assert claims[0]["claim_id"] == "CLM-1001"
     assert claims[0]["decision"] is None

@@ -183,7 +183,8 @@ export type ImprovementRoundStatus =
   | "evaluating"
   | "waiting_for_recipe_approval"
   | "finished"
-  | "stopped";
+  | "stopped"
+  | "error";
 
 export interface ImprovementRound {
   round_id: string;
@@ -199,6 +200,7 @@ export interface ImprovementRound {
   verdict_reason: string | null;
   cost: number;
   progress: string | null;
+  error_reason: string | null;
   created_at: string;
   updated_at: string;
 }

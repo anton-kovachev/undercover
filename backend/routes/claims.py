@@ -2,7 +2,12 @@
 
 from fastapi import APIRouter, HTTPException
 
-from backend.dependencies import ClaimsDep, CurrentHandlerDep, WorkflowDep
+from backend.dependencies import (
+    ClaimsDep,
+    CurrentHandlerDep,
+    SharedAccessDep,
+    WorkflowDep,
+)
 from backend.models import (
     Claim,
     ClaimSummary,
@@ -14,7 +19,7 @@ router = APIRouter(prefix="/api/claims")
 
 
 @router.get("", operation_id="list_claims")
-def list_claims(claims: ClaimsDep) -> list[ClaimSummary]:
+def list_claims(claims: ClaimsDep, _: SharedAccessDep) -> list[ClaimSummary]:
     """List every claim in the queue with its status."""
     return claims.list_summaries()
 
@@ -40,7 +45,7 @@ def reset_claim(
 
 
 @router.get("/{claim_id}", operation_id="get_claim")
-def get_claim(claim_id: str, claims: ClaimsDep) -> Claim:
+def get_claim(claim_id: str, claims: ClaimsDep, _: SharedAccessDep) -> Claim:
     """Return a claim in full with its decision and agent steps."""
     claim = claims.get(claim_id)
     if claim is None:

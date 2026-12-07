@@ -38,6 +38,7 @@ class Settings:
     auth_enabled: bool = False
     supabase_url: str = ""
     auth_jwt_secret: str = ""
+    api_key: str = ""
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -64,4 +65,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             values.get("NEXT_PUBLIC_SUPABASE_URL", ""),
         ),
         auth_jwt_secret=values.get("AUTH_JWT_SECRET", ""),
+        api_key=values.get("UNDERCOVER_API_KEY", ""),
     )

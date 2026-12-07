@@ -7,3 +7,18 @@
 - `data/`: the business data the backend starts from. The agent never sees `data/evals/`, which holds the answer key.
 
 Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter key is `OPENROUTER_API_KEY` in `.env`. The agent service address is `UNDERCOVER_AGENT`, defaulting to `http://127.0.0.1:8002`.
+
+## Deployment
+
+`npm run build` creates the static dashboard in `dashboard/dist`. The
+FastAPI app serves that folder, including the SPA shell for client-side
+routes, and returns JSON 404s for unknown `/api/` paths. `handler` in
+`backend.main` is the Mangum AWS Lambda Function URL entry point.
+
+`npm run package:lambda` exports the `server` dependency group, installs
+Linux/Python 3.12 wheels, and creates `build/undercover-lambda.zip` containing
+`backend/`, `data/` and `dashboard/dist/`. The Lambda environment needs
+`DATABASE_URL` (Supabase transaction pooler on port 6543),
+`SUPABASE_URL` (or the matching `NEXT_PUBLIC_SUPABASE_URL` public URL), and
+`UNDERCOVER_API_KEY`. A plain web server runs
+`uv run -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`.

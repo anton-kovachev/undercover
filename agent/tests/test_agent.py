@@ -6,9 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from pydantic import SecretStr
 
 from agent import main
 from agent.api import BackendApi, BackendError
+from agent.main import ReasoningChatOpenAI
 from agent.middleware import StepLoggingMiddleware
 from agent.tools import evaluate, payout_benefit, payout_lines
 
@@ -178,7 +180,7 @@ def test_backend_refuses_even_without_the_guardrail(client: TestClient) -> None:
     api.record_decision("CLM-1003", "approve", 3800, "Covered", "Section 1")
     with pytest.raises(BackendError) as refused:
         api.pay_claim("CLM-1003", 3800)
-    assert refused.value.status_code == 409
+    assert refused.value.status_code == 403
 
 
 def test_refers_when_the_model_never_decides(client: TestClient) -> None:
@@ -320,3 +322,25 @@ def test_agent_runtime_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("AGENT_RUNTIME", "unknown")
     with pytest.raises(ValueError, match="AGENT_RUNTIME"):
         main.agent_runtime()
+
+
+def test_openrouter_reasoning_is_kept_on_the_message() -> None:
+    llm = ReasoningChatOpenAI(model="test", api_key=SecretStr("x"))
+    result = llm._create_chat_result(  # noqa: SLF001
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Decline.",
+                        "reasoning": "Cover excludes pre-existing conditions.",
+                    },
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+    )
+    message = result.generations[0].message
+    assert message.additional_kwargs["reasoning"] == (
+        "Cover excludes pre-existing conditions."
+    )

@@ -2,7 +2,12 @@
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import HarnessDep
+from backend.dependencies import (
+    AgentKeyDep,
+    CurrentHandlerDep,
+    HarnessDep,
+    SharedAccessDep,
+)
 from backend.models import (
     AvailableClaim,
     ClaimEscalationRequest,
@@ -19,13 +24,15 @@ router = APIRouter(prefix="/api")
 
 
 @router.post("/runs", operation_id="start_queue_run")
-def start_queue_run(request: QueueRunRequest, harness: HarnessDep) -> HarnessRun:
+def start_queue_run(
+    request: QueueRunRequest, harness: HarnessDep, _: AgentKeyDep
+) -> HarnessRun:
     """Start a capped queue run."""
     return harness.start(request.claim_cap)
 
 
 @router.get("/runs/current", operation_id="get_current_run")
-def get_current_run(harness: HarnessDep) -> HarnessRun:
+def get_current_run(harness: HarnessDep, _: SharedAccessDep) -> HarnessRun:
     """Return the newest queue run and its to-do list."""
     run = harness.get_current()
     if run is None:
@@ -34,13 +41,15 @@ def get_current_run(harness: HarnessDep) -> HarnessRun:
 
 
 @router.get("/runs/{run_id}", operation_id="get_run")
-def get_run(run_id: str, harness: HarnessDep) -> HarnessRun:
+def get_run(run_id: str, harness: HarnessDep, _: SharedAccessDep) -> HarnessRun:
     """Return a queue run and its to-do list."""
     return harness.get(run_id)
 
 
 @router.get("/runs/{run_id}/activity", operation_id="list_run_activity")
-def list_run_activity(run_id: str, harness: HarnessDep) -> list[HarnessActivity]:
+def list_run_activity(
+    run_id: str, harness: HarnessDep, _: SharedAccessDep
+) -> list[HarnessActivity]:
     """List a queue run's coordinator and claim-worker activity."""
     harness.get(run_id)
     return harness.activity(run_id)
@@ -48,7 +57,7 @@ def list_run_activity(run_id: str, harness: HarnessDep) -> list[HarnessActivity]
 
 @router.post("/runs/{run_id}/activity", operation_id="record_run_activity")
 def record_run_activity(
-    run_id: str, request: HarnessActivityRequest, harness: HarnessDep
+    run_id: str, request: HarnessActivityRequest, harness: HarnessDep, _: AgentKeyDep
 ) -> HarnessActivity:
     """Record one coordinator or claim-worker activity entry."""
     return harness.record_activity(
@@ -58,14 +67,16 @@ def record_run_activity(
 
 @router.post("/runs/{run_id}/complete", operation_id="complete_queue_run")
 def complete_queue_run(
-    run_id: str, request: RunCompletionRequest, harness: HarnessDep
+    run_id: str, request: RunCompletionRequest, harness: HarnessDep, _: AgentKeyDep
 ) -> HarnessRun:
     """Complete a queue run with its handler summary."""
     return harness.complete(run_id, request.summary)
 
 
 @router.post("/runs/{run_id}/pause", operation_id="pause_queue_run")
-def pause_queue_run(run_id: str, harness: HarnessDep) -> HarnessRun:
+def pause_queue_run(
+    run_id: str, harness: HarnessDep, _: CurrentHandlerDep
+) -> HarnessRun:
     """Pause a queue run while preserving unfinished claim checkpoints."""
     return harness.pause(run_id)
 
@@ -76,6 +87,7 @@ def resume_queue_run(
     request: RunResumeRequest,
     http_request: Request,
     harness: HarnessDep,
+    _: CurrentHandlerDep,
 ) -> HarnessRun:
     """Resume a paused queue run from its saved claim checkpoints."""
     run = harness.resume(run_id)
@@ -88,13 +100,17 @@ def resume_queue_run(
 
 
 @router.post("/runs/{run_id}/cancel", operation_id="cancel_queue_run")
-def cancel_queue_run(run_id: str, harness: HarnessDep) -> HarnessRun:
+def cancel_queue_run(
+    run_id: str, harness: HarnessDep, _: CurrentHandlerDep
+) -> HarnessRun:
     """Cancel a queue run and its unfinished run to-dos."""
     return harness.cancel(run_id)
 
 
 @router.post("/runs/{run_id}/claims/{claim_id}/start", operation_id="start_run_claim")
-def start_run_claim(run_id: str, claim_id: str, harness: HarnessDep) -> None:
+def start_run_claim(
+    run_id: str, claim_id: str, harness: HarnessDep, _: AgentKeyDep
+) -> None:
     """Mark one planned queue-run claim as in progress."""
     harness.begin_claim(run_id, claim_id)
 
@@ -107,6 +123,7 @@ def complete_run_claim(
     claim_id: str,
     request: RunCompletionRequest,
     harness: HarnessDep,
+    _: AgentKeyDep,
 ) -> None:
     """Mark one queue-run claim as complete."""
     harness.finish_claim(run_id, claim_id, request.summary)
@@ -120,6 +137,7 @@ def schedule_claim_retry(
     claim_id: str,
     request: ClaimRetryRequest,
     harness: HarnessDep,
+    _: AgentKeyDep,
 ) -> None:
     """Return one failed claim to the queue for retry."""
     harness.retry_claim(run_id, claim_id, request.reason)
@@ -134,12 +152,15 @@ def leave_claim_for_handler(
     claim_id: str,
     request: ClaimEscalationRequest,
     harness: HarnessDep,
+    _: AgentKeyDep,
 ) -> None:
     """Stop automatic handling of a claim and leave it for a handler."""
     harness.leave_for_handler(run_id, claim_id, request.reason)
 
 
 @router.get("/claims/available", operation_id="list_available_claims")
-def list_available_claims(harness: HarnessDep) -> list[AvailableClaim]:
+def list_available_claims(
+    harness: HarnessDep, _: SharedAccessDep
+) -> list[AvailableClaim]:
     """List waiting claims eligible for automatic work."""
     return harness.available_claims()

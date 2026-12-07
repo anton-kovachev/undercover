@@ -95,11 +95,20 @@ def test_large_approval_waits_for_sign_off_and_blocks_payment(
     claim_with_amount(db, 1500)
     assert approve(client, 1250)["status"] == "waiting_for_sign_off"
     blocked = pay(client, 1250)
-    assert blocked.status_code == 409
+    assert blocked.status_code == 403
     assert "sign-off" in blocked.json()["detail"]
     full = client.get(f"/api/claims/{CLAIM}").json()
     assert full["paid_amount"] is None
-    assert [event["kind"] for event in full["events"]] == ["payment_blocked"]
+    assert full["events"] == []
+
+
+def test_over_limit_payment_is_rejected_before_claim_lookup(client: TestClient) -> None:
+    response = client.post(
+        "/api/claims/CLM-9999/payment",
+        json={"amount": 1250},
+    )
+    assert response.status_code == 403
+    assert "1,000.00" in response.json()["detail"]
 
 
 def test_payment_works_after_sign_off(client: TestClient, db: Database) -> None:
@@ -109,7 +118,7 @@ def test_payment_works_after_sign_off(client: TestClient, db: Database) -> None:
     assert signed.status_code == 200
     assert signed.json()["status"] == "decided"
     assert signed.json()["signed_off_by"] == HANDLER
-    assert pay(client, 1250).status_code == 200
+    assert signed.json()["paid_amount"] == 1250
     kinds = [e["kind"] for e in client.get(f"/api/claims/{CLAIM}").json()["events"]]
     assert kinds == ["sign_off", "payment"]
 
@@ -142,7 +151,7 @@ def test_one_cent_over_the_limit_needs_sign_off(
 ) -> None:
     claim_with_amount(db, 1500)
     assert approve(client, 1000.01)["status"] == "waiting_for_sign_off"
-    assert pay(client, 1000.01).status_code == 409
+    assert pay(client, 1000.01).status_code == 403
 
 
 def test_the_agent_cannot_pay_more_than_the_limit_on_a_small_approval(
@@ -150,7 +159,7 @@ def test_the_agent_cannot_pay_more_than_the_limit_on_a_small_approval(
 ) -> None:
     claim_with_amount(db, 5000)
     approve(client, 400)
-    assert pay(client, 4000).status_code == 409
+    assert pay(client, 4000).status_code == 403
 
 
 def test_sign_off_by_a_handler_without_permission_is_forbidden(
@@ -510,11 +519,7 @@ def test_a_failed_post_sign_off_dispatch_is_recorded_as_a_retryable_error(
     )
 
     assert signed.status_code == 200
-    assert signed.json()["status"] == "in_progress"
+    assert signed.json()["status"] == "decided"
     full = durable_client.get(f"/api/claims/{CLAIM}").json()
-    assert full["status"] == "error"
-    assert "agent service unreachable" in full["events"][-1]["message"]
-
-    retried = durable_client.post(f"/api/claims/{CLAIM}/retry")
-    assert retried.status_code == 200
-    assert durable_client.get(f"/api/claims/{CLAIM}").json()["status"] == "in_progress"
+    assert full["status"] == "decided"
+    assert "agent service unreachable" not in str(full["events"])

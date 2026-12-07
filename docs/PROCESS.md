@@ -13,6 +13,10 @@ and a stand-in service configuration. It must not reach Supabase, Langfuse or
 an external model. Real-model validation is separate: reseed Supabase first
 and cap the run at five claims.
 
+Lambda validation uses `npm run build`, `npm run check:server` and
+`npm run package:lambda`; the package command is Windows-safe and reports the
+zip size against Lambda's 50 MiB limit.
+
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 
 ## Planning
@@ -47,6 +51,6 @@ When the last phase is done, run `npm run check` and report the results.
 - Never push.
 - Don't open `data/evals/` unless you're asked to.
 - Everything must work on Windows: write `package.json` scripts as `uv run` commands or `.mjs` files.
-- Durable claim progress is checkpointed synchronously. A saved sign-off is
-  dispatched after the backend commits it, so a temporary agent-service
-  failure cannot lose the handler's decision.
+- Durable claim progress is checkpointed synchronously. A sign-off commits the
+  payment and final claim status in the backend transaction; no second payment
+  call is dispatched after sign-off.

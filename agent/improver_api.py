@@ -4,6 +4,7 @@ It is separate from the claim agent's client on purpose: the claim agent must
 never be able to reach scores, evaluations or the improver's operations.
 """
 
+import os
 from typing import Any
 from urllib.parse import quote
 
@@ -41,7 +42,9 @@ class ImproverApi:
     def open_rounds(self) -> list[JsonObject]:
         """Read the rounds that are not finished or stopped."""
         rounds: list[JsonObject] = self._request("GET", "/api/improvement/rounds")
-        return [r for r in rounds if r["status"] not in {"finished", "stopped"}]
+        return [
+            r for r in rounds if r["status"] not in {"finished", "stopped", "error"}
+        ]
 
     def all_rounds(self) -> list[JsonObject]:
         """Read every round, newest first."""
@@ -125,6 +128,14 @@ class ImproverApi:
             "POST", f"/api/improvement/rounds/{quote(round_id)}/finish", {}
         )
 
+    def fail(self, round_id: str, reason: str) -> JsonObject:
+        """Record an unexpected improver failure."""
+        return self._request(
+            "POST",
+            f"/api/improvement/rounds/{quote(round_id)}/fail",
+            {"reason": reason},
+        )
+
     def record_decision(
         self, proposal_id: str, handler_id: str, approved: bool, reason: str
     ) -> JsonObject:
@@ -136,7 +147,8 @@ class ImproverApi:
         )
 
     def _request(self, method: str, path: str, body: JsonObject | None = None) -> Any:  # noqa: ANN401
-        response = self._client.request(method, path, json=body)
+        headers = {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
+        response = self._client.request(method, path, json=body, headers=headers)
         if CLIENT_ERROR <= response.status_code < SERVER_ERROR:
             raise BackendError(response.status_code, str(response.json()["detail"]))
         response.raise_for_status()

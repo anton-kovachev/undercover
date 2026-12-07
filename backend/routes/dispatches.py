@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import CurrentHandlerDep, HarnessDep
+from backend.dependencies import CurrentHandlerDep, HarnessDep, SharedAccessDep
 from backend.models import DispatchRequest, DispatchResponse, HarnessRun
 
 router = APIRouter(prefix="/api/dispatches")
@@ -30,7 +30,7 @@ def _require_action_handler(current: object) -> None:
 
 
 @router.get("/current", operation_id="get_current_dispatch")
-def current_dispatch(harness: HarnessDep) -> HarnessRun:
+def current_dispatch(harness: HarnessDep, _: SharedAccessDep) -> HarnessRun:
     """Return the newest persisted dispatch run."""
     run = harness.get_current()
     if run is None:

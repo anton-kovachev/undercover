@@ -10,7 +10,10 @@ export default defineConfig({
   outputDir: "e2e/test-results",
   reporter: "list",
   workers: 1,
-  use: { baseURL: `http://localhost:${String(DASHBOARD_PORT)}` },
+  use: {
+    baseURL: `http://localhost:${String(DASHBOARD_PORT)}`,
+    extraHTTPHeaders: { "X-API-Key": "test-agent-key" },
+  },
   webServer: [
     {
       command: `uv run -m uvicorn backend.demo_app:app --port ${String(BACKEND_PORT)}`,
@@ -22,6 +25,7 @@ export default defineConfig({
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         UNDERCOVER_AGENT: "",
         DURABLE_CHECKPOINTER: "memory",
+        UNDERCOVER_API_KEY: "test-agent-key",
         LANGFUSE_PUBLIC_KEY: "",
         LANGFUSE_SECRET_KEY: "",
       },

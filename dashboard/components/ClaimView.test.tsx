@@ -134,9 +134,10 @@ it("signs off and pays a claim waiting for sign-off", async () => {
     ...reference,
     "GET /api/claims/CLM-1003": fullClaim(signOffClaim),
     "POST /api/claims/CLM-1003/sign-off": {
-      ...fullClaim({ ...signOffClaim, status: "decided" }),
+      ...fullClaim(signOffClaim),
+      status: "decided",
+      paid_amount: 3750,
     },
-    "POST /api/claims/CLM-1003/payment": {},
   });
   render(<ClaimView claimId="CLM-1003" />);
   expect(await screen.findByText("Approve and pay")).toBeDefined();
@@ -147,10 +148,17 @@ it("signs off and pays a claim waiting for sign-off", async () => {
   fireEvent.click(screen.getByText("Approve and pay"));
   await waitFor(() => {
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/claims/CLM-1003/payment",
-      expect.objectContaining({ body: JSON.stringify({ amount: 3750 }) }),
+      "/api/claims/CLM-1003/sign-off",
+      expect.objectContaining({
+        body: JSON.stringify({ handler_id: "HND-1" }),
+      }),
     );
   });
+  expect(
+    fetchMock.mock.calls.some(
+      ([url]) => url === "/api/claims/CLM-1003/payment",
+    ),
+  ).toBe(false);
 });
 
 it("rejects a sign-off with feedback for agent review", async () => {
@@ -365,4 +373,28 @@ it("tells a handler who cannot sign off over the limit why the action is off", a
   expect(notice.textContent).toContain("Sam Reed cannot sign off payouts");
   const approve: HTMLButtonElement = screen.getByText("Approve and pay");
   expect(approve.disabled).toBe(true);
+});
+
+it("shows the agent's reasoning in a collapsible block", async () => {
+  const withReasoning = {
+    ...fullClaim(waitingClaim),
+    events: [
+      {
+        event_id: 1,
+        claim_id: waitingClaim.claim_id,
+        kind: "agent_reasoning",
+        message: "Read the coverage terms first.",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+  };
+  stubFetch({
+    "GET /api/handlers": handlers,
+    [`GET /api/claims/${waitingClaim.claim_id}`]: withReasoning,
+  });
+  render(<ClaimView claimId={waitingClaim.claim_id} />);
+
+  const summary = await screen.findByText("Show reasoning");
+  expect(summary.closest("details")).not.toBeNull();
+  expect(screen.getByText("Read the coverage terms first.")).toBeDefined();
 });

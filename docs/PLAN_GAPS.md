@@ -325,3 +325,15 @@ Closes gaps against `docs/PLAN_IMPROVE.md`.
 - Any change to `data/evals/` contents.
 - New product features beyond what the four referenced plans already specify.
 - AWS/production deployment concerns (Week 3 work, not yet in `docs/`).
+
+## PostgreSQL durability remediation started
+
+The user-requested implementation begins with the durable-state gaps rather
+than waiting for the earlier plan's approval gate.
+
+1. Make fresh-attempt callers consume the backend's persisted thread ID.
+2. Add an opt-in real-PostgreSQL graph recovery test that rebuilds the
+   checkpointer between an interrupt and resume.
+3. Add a persisted-decision crash test that resumes at the payment node and
+   proves idempotency.
+4. Run the focused tests and mark only verified criteria complete.

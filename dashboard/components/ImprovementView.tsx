@@ -17,9 +17,18 @@ import { useConfirmDialog, type ConfirmControls } from "./useConfirmDialog";
 
 type Action = (work: () => Promise<unknown>, success: string) => void;
 
+const keepRoundPolling = (round: ImprovementRound | null) =>
+  round !== null && ["running", "evaluating"].includes(round.status);
+
+const keepRoundsPolling = (rounds: ImprovementRound[]) =>
+  rounds.some((round) => keepRoundPolling(round));
+
 export function ImprovementView() {
-  const roundsFetch = useFetch(api.listImprovementRounds);
-  const currentFetch = useFetch(api.getCurrentImprovementRound);
+  const roundsFetch = useFetch(api.listImprovementRounds, keepRoundsPolling);
+  const currentFetch = useFetch(
+    api.getCurrentImprovementRound,
+    keepRoundPolling,
+  );
   const current = currentFetch.data;
   const proposalLoader = useCallback(
     () =>
@@ -233,10 +242,14 @@ const PROGRESS_STEPS: { status: ImprovementRound["status"]; label: string }[] =
   ];
 
 function RoundProgress({ round }: Readonly<{ round: ImprovementRound }>) {
-  if (round.status === "stopped") {
+  if (round.status === "stopped" || round.status === "error") {
     return (
       <div className="round-progress">
-        <p className="round-progress-note">Stopped before completion.</p>
+        <p className="round-progress-note">
+          {round.status === "error"
+            ? `The improver failed: ${round.error_reason ?? "No failure details were recorded."}`
+            : "Stopped before completion."}
+        </p>
       </div>
     );
   }
@@ -316,6 +329,11 @@ function CurrentRound({
         </div>
       </dl>
       <RoundProgress round={round} />
+      {round.error_reason && (
+        <p className="failure-details" role="alert">
+          {round.error_reason}
+        </p>
+      )}
       {proposal && (
         <ProposalReview
           access={access}

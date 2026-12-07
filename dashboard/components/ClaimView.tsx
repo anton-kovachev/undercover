@@ -177,67 +177,72 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
         />
       </div>
 
-      <div className="panel">
-        <h2>Decision</h2>
-        <DecisionPanel claim={claim} handlers={handlers ?? []} />
-      </div>
+      <div className="claim-layout">
+        <div className="claim-main">
+          <div className="panel">
+            <h2>Decision</h2>
+            <DecisionPanel claim={claim} handlers={handlers ?? []} />
+          </div>
 
-      {claim.status === "error" && claim.error_reason && (
-        <div className="panel failure-details">
-          <h2>Failure details</h2>
-          <p>{claim.error_reason}</p>
-        </div>
-      )}
+          {claim.sources && claim.sources.length > 0 && (
+            <div className="panel">
+              <h2>Sources read</h2>
+              <ul>
+                {claim.sources.map((source) => (
+                  <li key={source.source_id}>
+                    {source.title}{" "}
+                    <span className="tagline">
+                      (
+                      {source.source === "wording"
+                        ? "Policy wording"
+                        : "Claims manual"}
+                      )
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-      <div className="panel">
-        <h2>Agent activity</h2>
-        <EventList events={claim.events} />
-      </div>
-
-      {claim.sources && claim.sources.length > 0 && (
-        <div className="panel">
-          <h2>Sources read</h2>
-          <ul>
-            {claim.sources.map((source) => (
-              <li key={source.source_id}>
-                {source.title}{" "}
-                <span className="tagline">
-                  (
-                  {source.source === "wording"
-                    ? "Policy wording"
-                    : "Claims manual"}
-                  )
-                </span>
-              </li>
+          <div className="panel">
+            <h2>Story</h2>
+            <p>{claim.story}</p>
+            <h3>Items</h3>
+            <ul>
+              {claim.items.map((item) => (
+                <li key={item.description}>
+                  {item.description} ({item.category}):{" "}
+                  {formatMoney(item.amount)}
+                </li>
+              ))}
+            </ul>
+            <h3>Documents</h3>
+            {claim.documents.map((document) => (
+              <details key={document.name}>
+                <summary>
+                  {document.name} ({document.type})
+                </summary>
+                <pre>{document.content}</pre>
+              </details>
             ))}
-          </ul>
+          </div>
+
+          <PolicyPanel policyId={claim.policy_id} />
+          <HistoryPanel customerId={claim.customer_id} />
         </div>
-      )}
-
-      <div className="panel">
-        <h2>Story</h2>
-        <p>{claim.story}</p>
-        <h3>Items</h3>
-        <ul>
-          {claim.items.map((item) => (
-            <li key={item.description}>
-              {item.description} ({item.category}): {formatMoney(item.amount)}
-            </li>
-          ))}
-        </ul>
-        <h3>Documents</h3>
-        {claim.documents.map((document) => (
-          <details key={document.name}>
-            <summary>
-              {document.name} ({document.type})
-            </summary>
-            <pre>{document.content}</pre>
+        <aside className="claim-aside">
+          {claim.status === "error" && claim.error_reason && (
+            <details className="panel accordion failure-details" open>
+              <summary>Failure details</summary>
+              <p>{claim.error_reason}</p>
+            </details>
+          )}
+          <details className="panel accordion" open>
+            <summary>Agent activity</summary>
+            <EventList events={claim.events} />
           </details>
-        ))}
+        </aside>
       </div>
-
-      <PolicyPanel policyId={claim.policy_id} />
-      <HistoryPanel customerId={claim.customer_id} />
     </div>
   );
 }

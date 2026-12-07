@@ -206,11 +206,6 @@ export function SignOffPanel({
           ? pollUntilSignOffSettles(claim.claim_id)
           : signedOff,
       )
-      .then((settled) =>
-        settled.status === "decided" && settled.paid_amount == null
-          ? api.pay(claim.claim_id, settled.payout ?? 0)
-          : undefined,
-      )
       .then(onDone, (failure: unknown) => {
         setError(errorText(failure));
       })

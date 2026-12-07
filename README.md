@@ -126,6 +126,7 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing credentials                       | none                                        |
 | `LOG_LEVEL`                                   | Backend log level                                           | `DEBUG`, `INFO` or `WARNING` by environment |
 | `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent           | none                                        |
+| `MODEL_TIMEOUT_SECONDS`                       | Maximum wait for one model request                          | `120`                                       |
 | `MODEL_NAME`                                  | Overrides the agent's model everywhere                      | none; configuration version/`deepseek/deepseek-v4.1-flash` |
 | `AGENT_RUNTIME`                               | Agent runtime: `langchain` or `ollama`                      | `langchain`                                 |
 | `OLLAMA_MODEL`                                | Ollama model when `AGENT_RUNTIME=ollama`                    | `gemma3:1b`                                 |

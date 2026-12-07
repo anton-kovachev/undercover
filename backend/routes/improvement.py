@@ -6,13 +6,19 @@ import httpx
 from fastapi import APIRouter, HTTPException
 
 from backend.auth import AuthenticatedHandler
-from backend.dependencies import CurrentHandlerDep, ImprovementDep
+from backend.dependencies import (
+    AgentKeyDep,
+    CurrentHandlerDep,
+    ImprovementDep,
+    SharedAccessDep,
+)
 from backend.models import (
     Evaluation,
     ImprovementConfigurationProposalRequest,
     ImprovementCostRequest,
     ImprovementDecisionRequest,
     ImprovementEvaluationRequest,
+    ImprovementFailureRequest,
     ImprovementProgressRequest,
     ImprovementProposal,
     ImprovementRecipeProposalRequest,
@@ -33,6 +39,7 @@ def create_configuration_proposal(
     round_id: str,
     request: ImprovementConfigurationProposalRequest,
     improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> ImprovementProposal:
     """Persist a configuration proposal from the improver service."""
     try:
@@ -56,6 +63,7 @@ def create_recipe_proposal(
     round_id: str,
     request: ImprovementRecipeProposalRequest,
     improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> ImprovementProposal:
     """Persist a recipe proposal from the improver service."""
     try:
@@ -73,6 +81,7 @@ def create_round_evaluation(
     round_id: str,
     request: ImprovementEvaluationRequest,
     improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> Evaluation:
     """Create an evaluation for the round, refused if the budget cannot pay."""
     try:
@@ -95,6 +104,7 @@ def record_decision(
     proposal_id: str,
     request: ImprovementRecordedDecisionRequest,
     improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> ImprovementProposal:
     """Record a handler's decision, relayed by the agent service."""
     try:
@@ -107,7 +117,10 @@ def record_decision(
 
 @router.post("/rounds/{round_id}/progress", operation_id="set_improvement_progress")
 def set_progress(
-    round_id: str, request: ImprovementProgressRequest, improvement: ImprovementDep
+    round_id: str,
+    request: ImprovementProgressRequest,
+    improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> ImprovementRound:
     """Record what the improver is doing, from the improver service."""
     try:
@@ -118,7 +131,10 @@ def set_progress(
 
 @router.post("/rounds/{round_id}/cost", operation_id="set_improvement_cost")
 def set_cost(
-    round_id: str, request: ImprovementCostRequest, improvement: ImprovementDep
+    round_id: str,
+    request: ImprovementCostRequest,
+    improvement: ImprovementDep,
+    _: AgentKeyDep,
 ) -> ImprovementRound:
     """Record the improver's own model cost so far, from the improver service."""
     improvement.set_cost(round_id, request.cost)
@@ -126,7 +142,9 @@ def set_cost(
 
 
 @router.post("/rounds/{round_id}/conclude", operation_id="conclude_improvement_round")
-def conclude_round(round_id: str, improvement: ImprovementDep) -> ImprovementRound:
+def conclude_round(
+    round_id: str, improvement: ImprovementDep, _: AgentKeyDep
+) -> ImprovementRound:
     """Apply the keep-or-roll-back rule to the tried version."""
     try:
         return improvement.conclude(round_id)
@@ -135,12 +153,25 @@ def conclude_round(round_id: str, improvement: ImprovementDep) -> ImprovementRou
 
 
 @router.post("/rounds/{round_id}/finish", operation_id="finish_improvement_round")
-def finish_round(round_id: str, improvement: ImprovementDep) -> ImprovementRound:
+def finish_round(
+    round_id: str, improvement: ImprovementDep, _: AgentKeyDep
+) -> ImprovementRound:
     """Close the round when the improver is done."""
     try:
         return improvement.finish(round_id)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+
+
+@router.post("/rounds/{round_id}/fail", operation_id="fail_improvement_round")
+def fail_round(
+    round_id: str,
+    request: ImprovementFailureRequest,
+    improvement: ImprovementDep,
+    _: AgentKeyDep,
+) -> ImprovementRound:
+    """Record an unexpected improver failure."""
+    return improvement.fail(round_id, request.reason)
 
 
 @router.post("/rounds", operation_id="start_improvement_round")
@@ -165,19 +196,25 @@ def start_round(
 
 
 @router.get("/rounds", operation_id="list_improvement_rounds")
-def list_rounds(improvement: ImprovementDep) -> list[ImprovementRound]:
+def list_rounds(
+    improvement: ImprovementDep, _: SharedAccessDep
+) -> list[ImprovementRound]:
     """List improvement rounds newest first."""
     return improvement.list()
 
 
 @router.get("/rounds/current", operation_id="get_current_improvement_round")
-def current_round(improvement: ImprovementDep) -> ImprovementRound | None:
+def current_round(
+    improvement: ImprovementDep, _: SharedAccessDep
+) -> ImprovementRound | None:
     """Return the open improvement round."""
     return improvement.current()
 
 
 @router.get("/rounds/{round_id}", operation_id="get_improvement_round")
-def get_round(round_id: str, improvement: ImprovementDep) -> ImprovementRound:
+def get_round(
+    round_id: str, improvement: ImprovementDep, _: SharedAccessDep
+) -> ImprovementRound:
     """Return one durable improvement round."""
     try:
         return improvement.get(round_id)
@@ -203,7 +240,9 @@ def stop_round(
     "/proposals/{proposal_id}",
     operation_id="get_improvement_proposal",
 )
-def get_proposal(proposal_id: str, improvement: ImprovementDep) -> ImprovementProposal:
+def get_proposal(
+    proposal_id: str, improvement: ImprovementDep, _: SharedAccessDep
+) -> ImprovementProposal:
     """Return one pending or decided proposal."""
     try:
         return improvement.get_proposal(proposal_id)
@@ -250,7 +289,7 @@ def decide_proposal(
     operation_id="list_improvement_proposals",
 )
 def list_proposals(
-    round_id: str, improvement: ImprovementDep
+    round_id: str, improvement: ImprovementDep, _: SharedAccessDep
 ) -> list[ImprovementProposal]:
     """List proposals belonging to one improvement round."""
     try:

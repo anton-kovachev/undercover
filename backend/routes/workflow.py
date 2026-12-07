@@ -5,7 +5,7 @@ from typing import cast
 
 from fastapi import APIRouter, BackgroundTasks, Request
 
-from backend.dependencies import CurrentHandlerDep, WorkflowDep
+from backend.dependencies import AgentKeyDep, CurrentHandlerDep, WorkflowDep
 from backend.models import (
     Claim,
     ClaimErrorRequest,
@@ -26,28 +26,30 @@ router = APIRouter(prefix="/api/claims/{claim_id}")
 
 
 @router.post("/start", operation_id="start_claim")
-def start_claim(claim_id: str, workflow: WorkflowDep) -> Claim:
+def start_claim(claim_id: str, workflow: WorkflowDep, _: AgentKeyDep) -> Claim:
     """Mark a waiting claim as in progress."""
     return workflow.start(claim_id)
 
 
 @router.post("/decision", operation_id="record_decision")
 def record_decision(
-    claim_id: str, request: DecisionRequest, workflow: WorkflowDep
+    claim_id: str, request: DecisionRequest, workflow: WorkflowDep, _: AgentKeyDep
 ) -> Claim:
     """Record approve, decline or refer with the payout, reason and policy section."""
     return workflow.record_decision(claim_id, request)
 
 
 @router.post("/events", operation_id="record_event")
-def record_event(claim_id: str, request: EventRequest, workflow: WorkflowDep) -> Event:
+def record_event(
+    claim_id: str, request: EventRequest, workflow: WorkflowDep, _: AgentKeyDep
+) -> Event:
     """Log one step the agent took on a claim."""
     return workflow.record_event(claim_id, request)
 
 
 @router.post("/sources", operation_id="record_claim_source")
 def record_claim_source(
-    claim_id: str, request: ClaimSourceRequest, workflow: WorkflowDep
+    claim_id: str, request: ClaimSourceRequest, workflow: WorkflowDep, _: AgentKeyDep
 ) -> ClaimSource:
     """Log one wording or manual section the claim agent read."""
     return workflow.record_source(claim_id, request)
@@ -98,7 +100,12 @@ def reject_sign_off(  # noqa: PLR0913, PLR0917
 
 
 @router.post("/payment", operation_id="pay_claim")
-def pay_claim(claim_id: str, request: PaymentRequest, workflow: WorkflowDep) -> Payment:
+def pay_claim(
+    claim_id: str,
+    request: PaymentRequest,
+    workflow: WorkflowDep,
+    _: AgentKeyDep,
+) -> Payment:
     """Pay a claim the amount given, blocked until any needed sign-off."""
     return workflow.pay(claim_id, request)
 
@@ -114,7 +121,7 @@ def _dispatch_resume(  # noqa: PLR0913, PLR0917
 ) -> None:
     """Dispatch a saved sign-off without delaying the API response."""
     runner = getattr(request.app.state, "resume_runner", None)
-    if runner is not None and claim.thread_id:
+    if runner is not None and claim.thread_id and claim.status != "decided":
         background.add_task(
             _resume_or_record_failure,
             runner,

@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
-from backend.dependencies import ClaimsDep, WorkflowDep
+from backend.dependencies import AgentKeyDep, ClaimsDep, CurrentHandlerDep, WorkflowDep
 from backend.models import (
     BulkRetryResponse,
     Claim,
@@ -26,6 +26,7 @@ def retry_failed_claims(
     request: DispatchRequest,
     http_request: Request,
     workflow: WorkflowDep,
+    _: CurrentHandlerDep,
 ) -> BulkRetryResponse:
     """Retry every failed claim through one bounded concurrent dispatch."""
     claim_ids = workflow.retry_failed()
@@ -50,6 +51,7 @@ def run_agent(
     background: BackgroundTasks,
     claims: ClaimsDep,
     workflow: WorkflowDep,
+    _: CurrentHandlerDep,
 ) -> RunStarted:
     """Start the agent on a waiting claim."""
     claim = claims.get(claim_id)
@@ -66,7 +68,7 @@ def run_agent(
 
 @router.post("/error", operation_id="mark_claim_error")
 def mark_claim_error(
-    claim_id: str, request: ClaimErrorRequest, workflow: WorkflowDep
+    claim_id: str, request: ClaimErrorRequest, workflow: WorkflowDep, _: AgentKeyDep
 ) -> Claim:
     """Record an LLM or inference-provider failure."""
     return workflow.mark_error(claim_id, request)
@@ -74,7 +76,7 @@ def mark_claim_error(
 
 @router.post("/recovery", operation_id="record_recovery")
 def record_recovery(
-    claim_id: str, request: RecoveryRequest, workflow: WorkflowDep
+    claim_id: str, request: RecoveryRequest, workflow: WorkflowDep, _: AgentKeyDep
 ) -> Claim:
     """Record the latest durable graph checkpoint state."""
     return workflow.record_recovery(claim_id, request)
@@ -86,6 +88,7 @@ def retry_claim(
     request: Request,
     background: BackgroundTasks,
     workflow: WorkflowDep,
+    _: CurrentHandlerDep,
 ) -> RunStarted:
     """Retry a claim that failed while waiting for inference."""
     workflow.retry(claim_id)

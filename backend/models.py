@@ -350,6 +350,7 @@ class ImprovementRound(BaseModel):
         "waiting_for_recipe_approval",
         "finished",
         "stopped",
+        "error",
     ]
     recipe_version: int
     recipe_snapshot: str | None = None
@@ -363,6 +364,7 @@ class ImprovementRound(BaseModel):
     verdict_reason: str | None = None
     cost: float = 0
     progress: str | None = None
+    error_reason: str | None = None
     started_by: str | None = None
     thread_id: str | None = None
     created_at: str
@@ -430,6 +432,12 @@ class ImprovementProgressRequest(BaseModel):
     """What the improver is doing right now."""
 
     progress: str = Field(min_length=1)
+
+
+class ImprovementFailureRequest(BaseModel):
+    """An unexpected failure reported by the improver service."""
+
+    reason: str = Field(min_length=1)
 
 
 class ImprovementCostRequest(BaseModel):

@@ -9,9 +9,12 @@ from typing import Any
 
 import httpx
 import ollama
+import openai
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatResult
 from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
@@ -35,20 +38,65 @@ NO_DECISION_REASON = "The agent could not reach a decision."
 NO_DECISION_SECTION = "None"
 
 
-def model(configured_model: str = DEFAULT_MODEL, effort: str = "low") -> ChatOpenAI:
+def provider_reasoning(message: dict[str, Any]) -> str | None:
+    """Pull the reasoning text out of an OpenRouter chat message."""
+    for key in ("reasoning", "reasoning_content"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    details = message.get("reasoning_details")
+    if isinstance(details, list):
+        parts = [
+            str(part.get("text") or part.get("summary") or "")
+            for part in details
+            if isinstance(part, dict)
+        ]
+        text = "\n".join(part for part in parts if part)
+        return text or None
+    return None
+
+
+class ReasoningChatOpenAI(ChatOpenAI):
+    """ChatOpenAI that keeps the reasoning OpenRouter returns with a reply."""
+
+    def _create_chat_result(
+        self,
+        response: dict | openai.BaseModel,
+        generation_info: dict | None = None,
+    ) -> ChatResult:
+        result = super()._create_chat_result(response, generation_info)
+        raw = response if isinstance(response, dict) else response.model_dump()
+        for generation, choice in zip(
+            result.generations, raw.get("choices", []), strict=False
+        ):
+            text = provider_reasoning(choice.get("message") or {})
+            if text and isinstance(generation.message, AIMessage):
+                generation.message.additional_kwargs["reasoning"] = text
+        return result
+
+
+def model(
+    configured_model: str = DEFAULT_MODEL, effort: str = "low"
+) -> ReasoningChatOpenAI:
     """Return MODEL_NAME if set, else the configured model at its effort."""
     name = os.getenv("MODEL_NAME")
-    return ChatOpenAI(
+    return ReasoningChatOpenAI(
         model=name or configured_model,
         base_url=OPENROUTER_BASE_URL,
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=None if name else effort,
+        timeout=float(os.getenv("MODEL_TIMEOUT_SECONDS", "120")),
     )
 
 
 def model_for(configuration: dict[str, Any]) -> ChatOpenAI:
     """Build the model a configuration version asks for."""
     return model(str(configuration["model"]), str(configuration["reasoning_effort"]))
+
+
+def screening_model() -> ChatOpenAI:
+    """Build the fixed hidden-instruction screening model."""
+    return model("openai/gpt-6-luna", "none")
 
 
 def current_model() -> ChatOpenAI:

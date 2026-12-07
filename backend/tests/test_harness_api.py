@@ -33,8 +33,8 @@ def test_a_capped_run_creates_only_its_todo_items(client: TestClient) -> None:
     assert run["claim_cap"] == 5
     assert len(todos) == 5
     assert {todo["status"] for todo in todos} == {"to_do"}
-    assert len(client.get("/api/claims/available").json()) == 25
-    assert len(client.get("/api/claims").json()) == 25
+    assert len(client.get("/api/claims/available").json()) == 26
+    assert len(client.get("/api/claims").json()) == 26
 
 
 def test_only_one_harness_run_can_be_active(client: TestClient) -> None:
@@ -107,7 +107,7 @@ def test_cancel_stops_unfinished_run_todos(client: TestClient) -> None:
 def test_invalid_or_excessive_caps_are_rejected(client: TestClient) -> None:
     """The trial cap must be positive and cannot exceed the available queue."""
     assert client.post("/api/runs", json={"claim_cap": 0}).status_code == 422
-    response = client.post("/api/runs", json={"claim_cap": 26})
+    response = client.post("/api/runs", json={"claim_cap": 27})
     assert response.status_code == 422
     assert "cannot exceed" in response.json()["detail"]
 

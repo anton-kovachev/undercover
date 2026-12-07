@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 
 from backend.auth import AuthenticatedHandler
-from backend.dependencies import ConfigurationDep, CurrentHandlerDep
+from backend.dependencies import ConfigurationDep, CurrentHandlerDep, SharedAccessDep
 from backend.models import (
     ClaimRunConfiguration,
     ConfigurationVersion,
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api")
 
 @router.get("/configuration", operation_id="get_configuration")
 def get_configuration(
-    configuration: ConfigurationDep,
+    configuration: ConfigurationDep, _: SharedAccessDep
 ) -> list[ConfigurationVersion]:
     """Return all claim-agent configuration versions."""
     return configuration.configurations()
@@ -27,7 +27,7 @@ def get_configuration(
 
 @router.get("/configuration/current", operation_id="get_current_configuration")
 def get_current_configuration(
-    configuration: ConfigurationDep,
+    configuration: ConfigurationDep, _: SharedAccessDep
 ) -> ConfigurationVersion:
     """Return the active claim-agent configuration."""
     return configuration.current_configuration()
@@ -44,7 +44,7 @@ def _run_configuration(version: ConfigurationVersion) -> ClaimRunConfiguration:
 
 @router.get("/configuration/current/run", operation_id="get_current_run_configuration")
 def get_current_run_configuration(
-    configuration: ConfigurationDep,
+    configuration: ConfigurationDep, _: SharedAccessDep
 ) -> ClaimRunConfiguration:
     """Return what the claim agent runs with now, without any scores."""
     return _run_configuration(configuration.current_configuration())
@@ -52,7 +52,7 @@ def get_current_run_configuration(
 
 @router.get("/configuration/{version}/run", operation_id="get_run_configuration")
 def get_run_configuration(
-    version: int, configuration: ConfigurationDep
+    version: int, configuration: ConfigurationDep, _: SharedAccessDep
 ) -> ClaimRunConfiguration:
     """Return one version for the claim agent to run, without any scores."""
     try:
@@ -87,7 +87,9 @@ def create_configuration_version(
 
 
 @router.get("/recipes", operation_id="list_recipes")
-def list_recipes(configuration: ConfigurationDep) -> list[RecipeVersion]:
+def list_recipes(
+    configuration: ConfigurationDep, _: SharedAccessDep
+) -> list[RecipeVersion]:
     """Return all improver recipe versions."""
     return configuration.recipes()
 
@@ -111,7 +113,9 @@ def create_recipe_version(
 
 
 @router.get("/settings", operation_id="get_settings")
-def get_settings(configuration: ConfigurationDep) -> SettingsResponse:
+def get_settings(
+    configuration: ConfigurationDep, _: SharedAccessDep
+) -> SettingsResponse:
     """Return platform settings and the allowed model catalog."""
     return configuration.settings()
 

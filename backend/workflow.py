@@ -197,11 +197,12 @@ class ClaimWorkflow:
                     FORBIDDEN, f"{handler.name} cannot sign off payouts over the limit"
                 )
             self._claims.save_sign_off(claim_id, handler.handler_id)
-            self._claims.set_status(
-                claim_id,
-                ClaimStatus.IN_PROGRESS if self._durable else ClaimStatus.DECIDED,
-            )
-        self._events.add(claim_id, "sign_off", f"Signed off by {handler.name}")
+            if claim.payout is None:
+                raise WorkflowError(CONFLICT, "The claim has no approved payout")
+            self._claims.save_payment(claim_id, claim.payout, now())
+            self._claims.set_status(claim_id, ClaimStatus.DECIDED)
+            self._events.add(claim_id, "sign_off", f"Signed off by {handler.name}")
+            self._events.add(claim_id, "payment", f"Paid ${claim.payout:,.2f}")
         return self._load(claim_id)
 
     def reject_sign_off(self, claim_id: str, request: SignOffRejectionRequest) -> Claim:
@@ -251,6 +252,12 @@ class ClaimWorkflow:
         return payment
 
     def _pay(self, claim_id: str, request: PaymentRequest) -> Payment:
+        limit = self._company.get().payout_approval_limit
+        if _cents(request.amount) > limit:
+            raise WorkflowError(
+                FORBIDDEN,
+                f"A payout over ${limit:,.2f} needs a handler's sign-off first",
+            )
         with self._db.transaction():
             claim = self._load(claim_id)
             if claim.paid_amount is not None:
@@ -261,20 +268,14 @@ class ClaimWorkflow:
                         paid_at=claim.paid_at or now(),
                     )
                 raise WorkflowError(CONFLICT, "The claim is already paid")
-            self._require_payable(claim, request.amount)
+            self._require_payable(claim, request.amount, limit)
             paid_at = now()
             payment = self._claims.save_payment(claim_id, request.amount, paid_at)
             if _cents(payment.amount) != _cents(request.amount):
                 raise WorkflowError(CONFLICT, "The claim is already paid")
         return payment
 
-    def _require_payable(self, claim: Claim, amount: float) -> None:
-        limit = self._company.get().payout_approval_limit
-        if _cents(amount) > limit and claim.signed_off_by is None:
-            raise WorkflowError(
-                CONFLICT,
-                f"A payout over ${limit:,.2f} needs a handler's sign-off first",
-            )
+    def _require_payable(self, claim: Claim, amount: float, limit: float) -> None:
         if claim.decision is not DecisionType.APPROVE:
             raise WorkflowError(CONFLICT, "Only approved claims can be paid")
         if claim.status not in (ClaimStatus.DECIDED, ClaimStatus.IN_PROGRESS):

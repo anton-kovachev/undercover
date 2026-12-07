@@ -296,7 +296,8 @@ class BackendApi:
         )
 
     def _request(self, method: str, path: str, body: JsonObject | None = None) -> Any:  # noqa: ANN401
-        response = self._client.request(method, path, json=body)
+        headers = {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
+        response = self._client.request(method, path, json=body, headers=headers)
         if CLIENT_ERROR <= response.status_code < SERVER_ERROR:
             raise BackendError(response.status_code, str(response.json()["detail"]))
         response.raise_for_status()

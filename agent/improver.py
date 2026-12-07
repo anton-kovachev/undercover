@@ -10,7 +10,6 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-import psycopg
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
@@ -19,13 +18,13 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
-from psycopg.rows import dict_row
 from pydantic import SecretStr
 
 from agent.api import BackendError
 from agent.improver_api import ImproverApi, JsonObject
 from agent.main import DEFAULT_MODEL, OPENROUTER_BASE_URL
 from agent.tracing import start_round_trace
+from backend.pg_pool import get_pool
 
 EVALUATION_CONCURRENCY = 25
 RUNS_PER_VERSION = 3
@@ -47,14 +46,8 @@ def checkpointer() -> Any:  # noqa: ANN401
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required for improver checkpoints")
-    connection = psycopg.connect(
-        database_url,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=dict_row,  # type: ignore[arg-type]
-        options="-c search_path=undercover",
-    )
-    saver = PostgresSaver(connection)  # type: ignore[arg-type]
+    pool = get_pool(database_url, options="-c search_path=undercover")
+    saver = PostgresSaver(pool)
     saver.setup()
     return saver
 
@@ -274,6 +267,7 @@ def default_llm() -> BaseChatModel:
         api_key=SecretStr(os.environ.get("OPENROUTER_API_KEY", "")),
         reasoning_effort=None if name else "medium",
         model_kwargs={"parallel_tool_calls": False},
+        timeout=float(os.getenv("MODEL_TIMEOUT_SECONDS", "120")),
     )
 
 

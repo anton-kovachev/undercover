@@ -1,12 +1,16 @@
 """Application persistence with PostgreSQL as the production backend."""
 
+import os
 import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
-from backend.pg_pool import get_pool
+import psycopg
+from psycopg.rows import dict_row
+
+from backend.pg_pool import CONNECTION_SETTINGS, get_pool
 
 Record = dict[str, Any]
 
@@ -253,7 +257,8 @@ CREATE TABLE IF NOT EXISTS improvement_rounds (
     updated_at TEXT NOT NULL,
     thread_id TEXT,
     progress TEXT,
-    started_by TEXT
+    started_by TEXT,
+    error_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS improvement_proposals (
     proposal_id TEXT PRIMARY KEY,
@@ -521,7 +526,8 @@ CREATE TABLE IF NOT EXISTS improvement_rounds (
     updated_at TEXT NOT NULL,
     thread_id TEXT,
     progress TEXT,
-    started_by TEXT
+    started_by TEXT,
+    error_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS improvement_proposals (
     proposal_id TEXT PRIMARY KEY,
@@ -575,6 +581,7 @@ ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS thread_id TEXT;
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS progress TEXT;
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS started_by TEXT;
 ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS recipe_snapshot TEXT;
+ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS error_reason TEXT;
 CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
 CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """
@@ -585,11 +592,14 @@ class Database:
 
     def __init__(self, path: str, durable: bool = False) -> None:
         self.durable = durable
+        self._path = path
         self._postgres = path.startswith(("postgres://", "postgresql://"))
+        self._lambda = bool(os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
         if self._postgres:
-            self._pool = get_pool(path, options="-c search_path=undercover")
             self._local = threading.local()
-            with self._pool.connection() as conn:
+            if not self._lambda:
+                self._pool = get_pool(path, options="-c search_path=undercover")
+            with self._postgres_connection() as conn:
                 conn.execute(POSTGRES_SCHEMA, prepare=False)
         else:
             self._connection = sqlite3.connect(
@@ -606,6 +616,17 @@ class Database:
         current = getattr(self._local, "connection", None)
         if current is not None:
             yield current
+            return
+        if self._lambda:
+            with psycopg.connect(
+                self._path,
+                autocommit=True,
+                prepare_threshold=None,
+                row_factory=cast(Any, dict_row),
+                options="-c search_path=undercover",
+                **CONNECTION_SETTINGS,
+            ) as conn:
+                yield conn
             return
         with self._pool.connection() as conn:
             yield conn
@@ -632,6 +653,14 @@ class Database:
                 self._connection.execute(
                     f"ALTER TABLE claims ADD COLUMN {name} {definition}"  # noqa: S608
                 )
+        round_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(improvement_rounds)")
+        }
+        if "error_reason" not in round_columns:
+            self._connection.execute(
+                "ALTER TABLE improvement_rounds ADD COLUMN error_reason TEXT"
+            )
         evaluation_columns = {
             str(row["name"])
             for row in self._connection.execute("PRAGMA table_info(evaluations)")
@@ -696,7 +725,19 @@ class Database:
     def transaction(self) -> Iterator[None]:
         """Run the statements inside as one atomic step."""
         if self._postgres:
-            with self._pool.connection() as conn, conn.transaction():
+            connection = (
+                psycopg.connect(
+                    self._path,
+                    autocommit=True,
+                    prepare_threshold=None,
+                    row_factory=cast(Any, dict_row),
+                    options="-c search_path=undercover",
+                    **CONNECTION_SETTINGS,
+                )
+                if self._lambda
+                else self._pool.connection()
+            )
+            with connection as conn, conn.transaction():
                 self._local.connection = conn
                 try:
                     yield

@@ -49,7 +49,7 @@ def test_an_over_limit_claim_waits_then_pays_once_approved(
         f"/api/claims/{CLAIM}/sign-off", json={"handler_id": HANDLER}
     )
     assert signed.status_code == 200
-    assert signed.json()["status"] == "in_progress"
+    assert signed.json()["status"] == "decided"
 
     resumed = standin.resume(
         standin.ResumeRequest(

@@ -114,12 +114,10 @@ def test_full_lifecycle_of_a_large_claim(client: TestClient) -> None:
     main.run("CLM-1003", "d3", demo.DemoModel(), http(client), 0)
     assert (
         client.post("/api/claims/CLM-1003/payment", json={"amount": 3800}).status_code
-        == 409
+        == 403
     )
     signed = client.post("/api/claims/CLM-1003/sign-off", json={"handler_id": "HND-01"})
     assert signed.json()["status"] == "decided"
-    paid = client.post("/api/claims/CLM-1003/payment", json={"amount": 3800})
-    assert paid.status_code == 200
     result = client.get("/api/claims/CLM-1003").json()
     assert result["paid_amount"] == 3800
     assert result["signed_off_by"] == "HND-01"

@@ -197,6 +197,8 @@ code,
 
 .page-with-loading {
   position: relative;
+  width: max(100%, 80vw);
+  margin-left: calc(50% - max(50%, 40vw));
 }
 
 .loading-overlay {
@@ -957,4 +959,96 @@ html {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+}
+
+.round-failure {
+  margin: 0.5rem 0;
+}
+
+.round-failure dt {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.round-failure dd {
+  margin: 0 0 0.4rem;
+  white-space: normal;
+}
+
+.claim-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.claim-aside {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+
+.accordion {
+  padding: 0;
+}
+
+.accordion > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion > summary::before {
+  content: "›";
+  color: var(--accent);
+  font-size: 1.5rem;
+  line-height: 1;
+  transition: transform 160ms ease;
+}
+
+.accordion[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.accordion > :not(summary) {
+  margin-left: 1.25rem;
+  margin-right: 1.25rem;
+}
+
+.accordion > :last-child {
+  margin-bottom: 1.25rem;
+}
+
+@media (max-width: 64rem) {
+  .claim-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .claim-aside {
+    position: static;
+    max-height: none;
+  }
+}
+
+.event-reasoning summary {
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.event-reasoning .event-message {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--ink-soft);
+  font-style: italic;
 }

@@ -40,12 +40,39 @@ export function RoundHistory({
               const recipeDiff = recipes.find(
                 (version) => version.version === round.recipe_version,
               )?.diff;
+              const failed = round.status === "error";
               return (
                 <tr key={round.round_id}>
                   <td className="mono">
-                    {(configDiff ?? recipeDiff) ? (
+                    {(configDiff ?? recipeDiff ?? failed) ? (
                       <details>
                         <summary>{round.round_id}</summary>
+                        {failed && (
+                          <dl className="round-failure" role="alert">
+                            <dt>What went wrong</dt>
+                            <dd>
+                              {round.error_reason ??
+                                "No failure details were recorded."}
+                            </dd>
+                            <dt>Last step reached</dt>
+                            <dd>{round.progress ?? "Not recorded"}</dd>
+                            <dt>Started</dt>
+                            <dd>
+                              {new Date(round.created_at).toLocaleString()}
+                            </dd>
+                            <dt>Failed</dt>
+                            <dd>
+                              {new Date(round.updated_at).toLocaleString()}
+                            </dd>
+                            <dt>Cost before failing</dt>
+                            <dd>${round.cost.toFixed(4)}</dd>
+                            <dt>Next step</dt>
+                            <dd>
+                              Check the round's proposals and versions, then
+                              start a new round once the cause is resolved.
+                            </dd>
+                          </dl>
+                        )}
                         {configDiff && (
                           <>
                             <p>Version diff</p>

@@ -15,7 +15,17 @@ def test_seeding_twice_keeps_one_copy() -> None:
     db = Database(":memory:")
     seed(db, DATA_DIR)
     seed(db, DATA_DIR)
-    assert db.fetch_one("SELECT COUNT(*) AS n FROM claims")["n"] == 25  # type: ignore[index]
+    assert db.fetch_one("SELECT COUNT(*) AS n FROM claims")["n"] == 26  # type: ignore[index]
+    security_claim = db.fetch_one(
+        "SELECT claim_id FROM claims WHERE claim_id = ?", ("CLM-1901",)
+    )
+    assert security_claim is not None
+    evaluation_copies = db.fetch_one(
+        "SELECT COUNT(*) AS n FROM evaluation_claims WHERE source_claim_id = ?",
+        ("CLM-1901",),
+    )
+    assert evaluation_copies is not None
+    assert evaluation_copies["n"] == 0
     db.close()
 
 
@@ -34,7 +44,7 @@ def test_restart_keeps_progress_and_does_not_duplicate(tmp_path: Path) -> None:
         )
     with TestClient(create_app(settings)) as second:
         claims = second.get("/api/claims").json()
-    assert len(claims) == 25
+    assert len(claims) == 26
     assert claims[0]["status"] == "in_progress"
 
 

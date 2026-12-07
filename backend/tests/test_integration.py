@@ -30,16 +30,13 @@ def test_the_whole_queue_goes_through_the_workflow(client: TestClient) -> None:
         base = f"/api/claims/{claim['claim_id']}"
         assert (
             client.post(f"{base}/payment", json={"amount": claim["payout"]}).status_code
-            == 409
+            == 403
         )
         assert (
             client.post(f"{base}/sign-off", json={"handler_id": "HND-01"}).status_code
             == 200
         )
-        assert (
-            client.post(f"{base}/payment", json={"amount": claim["payout"]}).status_code
-            == 200
-        )
+        assert client.get(base).json()["paid_amount"] == claim["payout"]
 
     final = client.get("/api/claims").json()
     assert {claim["status"] for claim in final} == {"decided"}

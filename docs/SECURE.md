@@ -75,7 +75,7 @@ The package:
 3. The backend has a Lambda handler for the app, made with Mangum with the startup hook turned off (`lifespan="off"`), so nothing seeds the database on Lambda. The app answers every request correctly without its startup hook having run.
 4. `pyproject.toml` has a `server` dependency group, which we added, with the packages the backend needs on a server, uvicorn and Mangum among them. The deployment installs exactly this group. Keep it in step with what the backend imports, and add a check to `npm run check` that the backend imports with only this group installed, in a temporary environment of its own that leaves the project's environment alone.
 5. The deployment package holds the backend, the data files it reads and the dashboard's build, with the server group's packages. At run time the backend imports nothing from outside the package (the agent's code included), reads files only from the package, and writes no files, since Lambda's file system is read-only.
-6. The backend runs with only `DATABASE_URL`, `VITE_SUPABASE_URL` and `UNDERCOVER_API_KEY` set, which is the function's whole environment. Anything else it reads has a default or is needed only by work that can't start on Lambda.
+6. The backend runs with only `DATABASE_URL`, `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL` and `UNDERCOVER_API_KEY` set, which is the function's whole environment. `SUPABASE_URL` is the server-side fallback and `NEXT_PUBLIC_SUPABASE_URL` is the browser-compatible public URL; the backend accepts either for Supabase authentication. Anything else it reads has a default or is needed only by work that can't start on Lambda.
 
 The database:
 

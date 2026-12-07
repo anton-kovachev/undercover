@@ -12,10 +12,10 @@ test("the queue lists every claim with counts and a status filter", async ({
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByRole("row")).toHaveCount(26);
-  await expect(page.getByRole("button", { name: "All (25)" })).toBeVisible();
+  await expect(page.getByRole("row")).toHaveCount(27);
+  await expect(page.getByRole("button", { name: "All (26)" })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Waiting (25)" }),
+    page.getByRole("button", { name: "Waiting (26)" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Decided (0)" }).click();
   await expect(page.getByText("No claims with this status.")).toBeVisible();

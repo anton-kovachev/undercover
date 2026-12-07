@@ -6,7 +6,7 @@ import uuid
 
 from agent.api import BackendApi, backend_client
 from agent.graph import run_durable
-from agent.main import model
+from agent.main import model, screening_model
 from agent.queue import work_queue as run_queue
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,18 @@ def run(claim_id: str, thread_id: str) -> str:
     """Run one claim through the durable claim graph and return its reply."""
     client = backend_client()
     try:
-        return run_durable(BackendApi(client), claim_id, thread_id, model())
+        api = BackendApi(client)
+        claim = api.get_claim(claim_id)
+        if claim["status"] == "waiting":
+            started = api.start_claim(claim_id)
+            thread_id = str(started["thread_id"])
+        return run_durable(
+            api,
+            claim_id,
+            thread_id,
+            model(),
+            screening_llm=screening_model(),
+        )
     finally:
         client.close()
 

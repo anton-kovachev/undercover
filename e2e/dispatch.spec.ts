@@ -10,7 +10,7 @@ test("starting a dispatch decides every claim within the sign-off limit", async 
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "All (25)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "All (26)" })).toBeVisible();
 
   await page.getByLabel("Batch size").fill("5");
   await page.getByRole("button", { name: "Start dispatch" }).click();
@@ -29,9 +29,12 @@ test("starting a dispatch decides every claim within the sign-off limit", async 
   }).toPass({ timeout: 60000 });
   await expect(
     page.getByRole("button", { name: /^Waiting \(\d+\)$/ }),
-  ).not.toHaveText("Waiting (25)");
+  ).not.toHaveText("Waiting (26)");
 
   // Once the run finishes, the panel clears rather than lingering on
   // "completed".
-  await expect(page.locator(".current-run")).toHaveCount(0);
+  await expect(async () => {
+    await page.reload();
+    await expect(page.locator(".current-run")).toHaveCount(0);
+  }).toPass({ timeout: 60000 });
 });

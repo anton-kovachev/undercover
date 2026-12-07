@@ -13,7 +13,7 @@ from langgraph.types import Send
 
 from agent.api import BackendApi, BackendError, backend_client
 from agent.graph import DispatchControlError, run_durable
-from agent.main import current_model
+from agent.main import current_model, screening_model
 
 MAX_CONCURRENCY = 25
 DEFAULT_CONCURRENCY = 5
@@ -156,12 +156,13 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
         if not isinstance(claim, dict):
             raise TypeError("Dispatcher worker received an invalid claim.")
         claim_id = str(claim["claim_id"])
-        thread_id = str(claim.get("thread_id") or claim_id)
         run_id = str(state["run_id"])
         worker_api = api
+        thread_id = str(claim.get("thread_id") or claim_id)
 
         def run_once() -> str:
             """Run the worker exactly once, resuming from its latest checkpoint."""
+            nonlocal thread_id
             run = worker_api.get_queue_run(run_id)
             if run.get("status", "running") != "running":
                 raise DispatchControlError(
@@ -172,7 +173,8 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             )
             admit_work(worker_api)
             if claim.get("status") == "waiting":
-                worker_api.start_claim(claim_id)
+                started = worker_api.start_claim(claim_id)
+                thread_id = str(started["thread_id"])
             if todo.get("status", "to_do") == "to_do":
                 worker_api.start_run_claim(run_id, claim_id)
             llm = llm_factory()
@@ -190,6 +192,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
                     llm,
                     run_id=run_id,
                     control=control,
+                    screening_llm=screening_model(),
                 )
             return worker(worker_api, claim_id, thread_id, llm)
 

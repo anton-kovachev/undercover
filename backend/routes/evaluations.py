@@ -2,7 +2,12 @@
 
 from fastapi import APIRouter, HTTPException
 
-from backend.dependencies import CurrentHandlerDep, EvaluationsDep
+from backend.dependencies import (
+    AgentKeyDep,
+    CurrentHandlerDep,
+    EvaluationsDep,
+    SharedAccessDep,
+)
 from backend.models import (
     Evaluation,
     EvaluationRequest,
@@ -19,6 +24,7 @@ def start_evaluation(
     request: EvaluationRequest,
     evaluations: EvaluationsDep,
     current: CurrentHandlerDep,
+    _: AgentKeyDep,
 ) -> Evaluation:
     """Create isolated copies for an evaluation."""
     _require_action_handler(current)
@@ -41,13 +47,17 @@ def run_evaluation_route(
 
 
 @router.get("", operation_id="list_evaluations")
-def list_evaluations(evaluations: EvaluationsDep) -> list[Evaluation]:
+def list_evaluations(
+    evaluations: EvaluationsDep, _: SharedAccessDep
+) -> list[Evaluation]:
     """List scoreboard evaluations newest first."""
     return evaluations.list()
 
 
 @router.get("/{evaluation_id}", operation_id="get_evaluation")
-def get_evaluation(evaluation_id: str, evaluations: EvaluationsDep) -> Evaluation:
+def get_evaluation(
+    evaluation_id: str, evaluations: EvaluationsDep, _: SharedAccessDep
+) -> Evaluation:
     """Return one evaluation and its claim comparisons."""
     try:
         return evaluations.get(evaluation_id)
@@ -56,7 +66,9 @@ def get_evaluation(evaluation_id: str, evaluations: EvaluationsDep) -> Evaluatio
 
 
 @router.post("/{evaluation_id}/start", operation_id="begin_evaluation")
-def begin_evaluation(evaluation_id: str, evaluations: EvaluationsDep) -> Evaluation:
+def begin_evaluation(
+    evaluation_id: str, evaluations: EvaluationsDep, _: AgentKeyDep
+) -> Evaluation:
     """Mark an evaluation as running."""
     try:
         return evaluations.start(evaluation_id)
@@ -73,6 +85,7 @@ def record_evaluation_result(
     copy_claim_id: str,
     request: EvaluationResultRequest,
     evaluations: EvaluationsDep,
+    _: AgentKeyDep,
 ) -> dict[str, str]:
     """Record an isolated claim result without exposing the answer key."""
     evaluations.record_result(
@@ -89,7 +102,9 @@ def record_evaluation_result(
 
 
 @router.post("/{evaluation_id}/complete", operation_id="complete_evaluation")
-def complete_evaluation(evaluation_id: str, evaluations: EvaluationsDep) -> Evaluation:
+def complete_evaluation(
+    evaluation_id: str, evaluations: EvaluationsDep, _: AgentKeyDep
+) -> Evaluation:
     """Calculate and store an evaluation scoreboard."""
     try:
         return evaluations.complete(evaluation_id)
@@ -103,6 +118,7 @@ def stop_evaluation(
     request: EvaluationStopRequest,
     evaluations: EvaluationsDep,
     current: CurrentHandlerDep,
+    _: SharedAccessDep,
 ) -> Evaluation:
     """Stop a running evaluation; a handler or the agent service may call this."""
     _require_action_handler(current)

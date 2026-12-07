@@ -16,7 +16,11 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
-from agent.middleware import clip, reasoning
+from agent.middleware import MAX_REASONING_CHARACTERS, clip, reasoning
+from agent.screening import (
+    record_screening_usage,
+    screen_claim,
+)
 from agent.tools import build_durable_tools
 from agent.tracing import start_trace
 from backend.pg_pool import get_pool
@@ -53,6 +57,7 @@ class ClaimState(TypedDict):
     approved_by: NotRequired[str | None]
     rejection_note: NotRequired[str | None]
     final_reply: NotRequired[str]
+    screened: NotRequired[bool]
 
 
 def _checkpointer() -> Any:
@@ -101,10 +106,66 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     evaluation_id: str | None = None,
     control: Callable[[], None] | None = None,
     claim_id: str | None = None,
+    screening_llm: BaseChatModel | None = None,
 ) -> Any:
     """Build a durable claim graph for one backend client."""
     tools = build_durable_tools(api, claim_id)
     model_with_tools = llm.bind_tools(tools)
+
+    def screen(state: ClaimState) -> dict[str, object]:
+        """Check customer-supplied claim text before the claim model sees it."""
+        if screening_llm is None:
+            return {"screened": True}
+        if control is not None:
+            control()
+        claim = api.get_claim(state["claim_id"])
+        _record_activity(
+            api,
+            state["claim_id"],
+            run_id,
+            "security_screening",
+            "Checking customer-supplied claim text for hidden instructions.",
+        )
+        try:
+            outcome = screen_claim(claim, screening_llm)
+        except Exception as error:
+            api.mark_claim_error(
+                state["claim_id"],
+                (
+                    "The claim security check could not be completed. "
+                    "A handler should review and retry."
+                ),
+            )
+            raise error
+        record_screening_usage(
+            api,
+            state["claim_id"],
+            outcome.responses,
+            thread_id or state["claim_id"],
+            run_id,
+            evaluation_id,
+        )
+        if outcome.result.instructions_found:
+            reason = outcome.result.reason
+            api.record_decision(
+                state["claim_id"],
+                "refer",
+                0,
+                reason,
+                "Security screening",
+            )
+            return {
+                "screened": True,
+                "final_reply": f"Referred by the security check. {reason}",
+            }
+        _record_activity(
+            api,
+            state["claim_id"],
+            run_id,
+            "security_screening",
+            "No hidden instruction was found.",
+        )
+        return {"screened": True}
 
     def agent(state: ClaimState) -> dict[str, object]:
         """Call the model with the conversation saved so far."""
@@ -151,12 +212,20 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         trace = reasoning(response)
         if trace is not None:
             _record_activity(
-                api, state["claim_id"], run_id, "agent_reasoning", clip(trace)
+                api,
+                state["claim_id"],
+                run_id,
+                "agent_reasoning",
+                clip(trace, MAX_REASONING_CHARACTERS),
             )
         return {
             "messages": [response],
             "model_calls": state.get("model_calls", 0) + 1,
         }
+
+    def after_screen(state: ClaimState) -> Literal["agent", "done"]:
+        """Continue to claim handling only when screening found no instruction."""
+        return "done" if state.get("final_reply") else "agent"
 
     def after_agent(state: ClaimState) -> Literal["tools", "approval", "pay", "done"]:
         """Choose tools, approval, payment or completion."""
@@ -206,9 +275,9 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
             ),
         }
 
-    def after_approval(state: ClaimState) -> Literal["pay", "agent"]:
+    def after_approval(state: ClaimState) -> Literal["done", "agent"]:
         """Resume payment or send handler feedback back to the model."""
-        return "pay" if state.get("approved_by") else "agent"
+        return "done" if state.get("approved_by") else "agent"
 
     def pay(state: ClaimState) -> dict[str, str]:
         """Pay the approved claim through the backend idempotency boundary."""
@@ -221,6 +290,9 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
 
     def done(state: ClaimState) -> dict[str, str]:
         """Return the model's final response."""
+        claim = api.get_claim(state["claim_id"])
+        if claim["paid_amount"] is not None:
+            return {"final_reply": "The claim was approved and paid."}
         messages = state.get("messages", [])
         text = getattr(messages[-1], "text", "") if messages else ""
         return {"final_reply": text or "The claim decision was recorded."}
@@ -253,12 +325,16 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         return result
 
     builder = StateGraph(ClaimState)
+    builder.add_node("screen", screen)
     builder.add_node("agent", agent)
     builder.add_node("tools", logged_tools)
     builder.add_node("approval", approval)
     builder.add_node("pay", pay)
     builder.add_node("done", done)
-    builder.add_edge(START, "agent")
+    builder.add_edge(START, "screen")
+    builder.add_conditional_edges(
+        "screen", after_screen, {"agent": "agent", "done": "done"}
+    )
     builder.add_conditional_edges(
         "agent",
         after_agent,
@@ -272,7 +348,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     builder.add_conditional_edges(
         "approval",
         after_approval,
-        {"pay": "pay", "agent": "agent"},
+        {"done": "done", "agent": "agent"},
     )
     builder.add_edge("pay", END)
     builder.add_edge("done", END)
@@ -289,9 +365,22 @@ def run_durable(  # noqa: PLR0913, PLR0917
     evaluation_id: str | None = None,
     control: Callable[[], None] | None = None,
     round_id: str | None = None,
+    screening_llm: BaseChatModel | None = None,
 ) -> str:
     """Run or resume one durable claim thread."""
-    graph = build_graph(api, llm, thread_id, run_id, evaluation_id, control, claim_id)
+    claim = api.get_claim(claim_id)
+    if claim["paid_amount"] is not None:
+        return "The claim was approved and paid."
+    graph = build_graph(
+        api,
+        llm,
+        thread_id,
+        run_id,
+        evaluation_id,
+        control,
+        claim_id,
+        screening_llm,
+    )
     config = {"configurable": {"thread_id": thread_id}}
     checkpoint = graph.get_state(config)
     started = datetime.now(UTC)
@@ -327,7 +416,12 @@ def run_durable(  # noqa: PLR0913, PLR0917
             result = graph.invoke(None, config, durability="sync")
         else:
             result = graph.invoke(
-                {"claim_id": claim_id, "messages": [], "model_calls": 0},
+                {
+                    "claim_id": claim_id,
+                    "messages": [],
+                    "model_calls": 0,
+                    "screened": False,
+                },
                 config,
                 durability="sync",
             )

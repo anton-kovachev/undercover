@@ -57,7 +57,16 @@ def test_work_queue_drives_the_default_worker_through_the_graph(
 
         def get_claim(self, claim_id: str) -> dict[str, Any]:
             del claim_id
-            return {"decision": "approved", "payout": 100.0}
+            return {
+                "status": "in_progress",
+                "thread_id": "persisted-thread",
+                "decision": "approved",
+                "payout": 100.0,
+            }
+
+        def start_claim(self, claim_id: str) -> dict[str, Any]:
+            del claim_id
+            return {"thread_id": "new-persisted-thread"}
 
         def complete_run_claim(self, run_id: str, claim_id: str, summary: str) -> None:
             del run_id, claim_id, summary

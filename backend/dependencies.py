@@ -1,8 +1,9 @@
 """Dependencies that hand each route the storage it needs."""
 
+import secrets
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 
 from backend.auth import AuthenticatedHandler, get_current_handler
 from backend.breaker import BreakerRepository
@@ -102,6 +103,41 @@ CurrentHandlerDep = Annotated[
     AuthenticatedHandler | None, Depends(get_authenticated_handler)
 ]
 CompanyDep = Annotated[CompanyRepository, Depends(get_company)]
+
+
+def api_key_matches(request: Request) -> bool:
+    """Return whether the request carries the configured agent key."""
+    configured = request.app.state.settings.api_key
+    supplied = request.headers.get("X-API-Key", "")
+    return bool(configured and supplied) and secrets.compare_digest(
+        supplied, configured
+    )
+
+
+def require_agent_key(request: Request) -> None:
+    """Require the configured agent key."""
+    if not api_key_matches(request):
+        raise HTTPException(401, "A valid agent API key is required")
+
+
+AgentKeyDep = Annotated[None, Depends(require_agent_key)]
+
+
+def shared_access(
+    request: Request, handlers: HandlersDep
+) -> AuthenticatedHandler | None:
+    """Allow the agent key or a signed-in handler to read shared data."""
+    if api_key_matches(request):
+        return None
+    if not request.app.state.settings.auth_enabled:
+        return None
+    current = get_current_handler(request, handlers)
+    if current is None:
+        raise HTTPException(401, "An agent API key or signed-in handler is required")
+    return current
+
+
+SharedAccessDep = Annotated[AuthenticatedHandler | None, Depends(shared_access)]
 
 
 def get_workflow(

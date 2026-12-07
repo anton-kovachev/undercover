@@ -1,5 +1,6 @@
 """The standalone durable claim-agent service."""
 
+import logging
 import os
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,7 +23,9 @@ from agent.improver import (
     thread_id,
 )
 from agent.improver_api import ImproverApi
-from agent.main import current_model, model_for
+from agent.main import current_model, model_for, screening_model
+
+logger = logging.getLogger(__name__)
 
 
 class ResumeRequest(BaseModel):
@@ -79,6 +82,10 @@ class ImprovementDecisionRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Require the shared PostgreSQL store, then resume any open improvement round."""
+    if not os.getenv("UNDERCOVER_API_KEY"):
+        raise RuntimeError(
+            "UNDERCOVER_API_KEY is required for the durable agent service."
+        )
     if not os.getenv("DATABASE_URL") and os.getenv("DURABLE_CHECKPOINTER") != "memory":
         raise RuntimeError("DATABASE_URL is required for the durable agent service.")
     if os.getenv("DURABLE_CHECKPOINTER") != "memory":
@@ -104,14 +111,19 @@ def _run(request: RunRequest | ResumeRequest, answer: dict[str, object] | None) 
     client = backend_client()
     try:
         api = BackendApi(client)
+        thread_id = request.thread_id
         if answer is None:
-            api.start_claim(request.claim_id)
+            claim = api.get_claim(request.claim_id)
+            if claim["status"] == "waiting":
+                started = api.start_claim(request.claim_id)
+                thread_id = str(started["thread_id"])
         return run_durable(
             api,
             request.claim_id,
-            request.thread_id,
+            thread_id,
             current_model(),
             answer,
+            screening_llm=screening_model(),
         )
     finally:
         client.close()
@@ -335,8 +347,8 @@ def _recover_dispatches() -> None:
                 api.stop_evaluation(
                     str(evaluation["evaluation_id"]), "Interrupted by a restart"
                 )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception:
+        logger.exception("Could not recover interrupted dispatches")
     finally:
         client.close()
 
@@ -354,7 +366,7 @@ def _should_stop(round_id: str) -> bool:
     try:
         round_record = ImproverApi(client).get_round(round_id)
         budget = round_record["settings_snapshot"]["round_budget"]
-        closed = round_record["status"] in {"finished", "stopped"}
+        closed = round_record["status"] in {"finished", "stopped", "error"}
         return closed or round_record["cost"] >= budget
     finally:
         client.close()
@@ -372,6 +384,15 @@ def _saved_decision(api: ImproverApi, round_id: str, request: object) -> object 
                 proposal["status"] == "approved", proposal.get("handler_reason") or ""
             )
     return None
+
+
+def describe_failure(error: Exception) -> str:
+    """Say what failed, not just the bare exception text."""
+    detail = f"{type(error).__name__}: {error}"
+    request = getattr(error, "request", None)
+    if request is not None:
+        detail += f" while calling {request.method} {request.url.path}"
+    return detail
 
 
 def _work_round(round_id: str, resume: object | None = None) -> None:
@@ -398,6 +419,15 @@ def _work_round(round_id: str, resume: object | None = None) -> None:
                     return
         if drive(graph, api, round_id, payload) == "done":
             api.finish(round_id)
+    except Exception as error:
+        logger.exception("Improvement round %s failed", round_id)
+        failure_client = backend_client()
+        try:
+            ImproverApi(failure_client).fail(round_id, describe_failure(error))
+        except Exception:
+            logger.exception("Could not persist failure for round %s", round_id)
+        finally:
+            failure_client.close()
     finally:
         client.close()
 
@@ -416,8 +446,8 @@ def _recover_rounds() -> None:
                         evaluation["evaluation_id"], "Interrupted by a restart"
                     )
             _work_round(round_id)
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception:
+        logger.exception("Could not recover open improvement rounds")
     finally:
         client.close()
 
