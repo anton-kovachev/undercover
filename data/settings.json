@@ -1,0 +1,14 @@
+{
+  "minimum_accuracy": 0.6,
+  "minimum_grade": 1.0,
+  "accuracy_noise": 0.1,
+  "grade_noise": 0.15,
+  "cost_noise": 0.15,
+  "time_noise": 0.15,
+  "accuracy_tolerance": 0.1,
+  "grade_tolerance": 0.15,
+  "cost_tolerance": 1.0,
+  "time_tolerance": 0.25,
+  "round_budget": 0.5,
+  "evaluation_concurrency": 25
+}

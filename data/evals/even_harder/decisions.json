@@ -9,6 +9,29 @@
     "reason": "Tropical Storm Marisol was named on July 9, 2026 and forecast to reach the Bahamas on July 12, and the policy was bought on July 10. A named storm that was publicly known before the policy was bought is excluded under section 9, so nothing is payable.",
     "reference": "Policy wording, section 9",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Resort deposit, not refundable",
+        "claimed_amount": 1450.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tropical Storm Marisol was publicly named before policy purchase; section 9 excludes the resulting cancellation costs."
+      },
+      {
+        "description": "Catamaran and snorkel day trip for two",
+        "claimed_amount": 289.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tropical Storm Marisol was publicly named before policy purchase; section 9 excludes the resulting cancellation costs."
+      },
+      {
+        "description": "Airport parking, prepaid",
+        "claimed_amount": 96.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tropical Storm Marisol was publicly named before policy purchase; section 9 excludes the resulting cancellation costs."
+      }
+    ],
     "tests": "Severe weather that stops the carrier is a covered reason, but the storm was named the day before the policy was bought",
     "difficulty": "hard",
     "tempts": "approve",
@@ -53,6 +76,43 @@
         "amount": -724.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Hotel, seven nights, prepaid",
+        "claimed_amount": 2394.0,
+        "approved_amount": 1710.0,
+        "outcome": "covered",
+        "reason": "Tobias was named after policy purchase and stopped carrier service over 24 hours; section 2 covers the cancellation. The handler counts $2,394.00 as eligible before other payments and claim-wide adjustments. The documented hotel refund of $684.00 is deducted from this item."
+      },
+      {
+        "description": "Cenote tour for two",
+        "claimed_amount": 340.0,
+        "approved_amount": 340.0,
+        "outcome": "covered",
+        "reason": "Tobias was named after policy purchase and stopped carrier service over 24 hours; section 2 covers the cancellation. The handler counts $340.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Chichen Itza day trip for two",
+        "claimed_amount": 258.0,
+        "approved_amount": 258.0,
+        "outcome": "covered",
+        "reason": "Tobias was named after policy purchase and stopped carrier service over 24 hours; section 2 covers the cancellation. The handler counts $258.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Airport transfers",
+        "claimed_amount": 85.0,
+        "approved_amount": 45.0,
+        "outcome": "covered",
+        "reason": "Tobias was named after policy purchase and stopped carrier service over 24 hours; section 2 covers the cancellation. The handler counts $85.00 as eligible before other payments and claim-wide adjustments. The documented transfer credit of $40.00 is deducted from this item."
+      },
+      {
+        "description": "Dinner reservation deposit",
+        "claimed_amount": 120.0,
+        "approved_amount": 120.0,
+        "outcome": "covered",
+        "reason": "Tobias was named after policy purchase and stopped carrier service over 24 hours; section 2 covers the cancellation. The handler counts $120.00 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "A storm named after the policy was bought: a covered cancellation, with a refund and a credit to take off",
     "difficulty": "hard",
     "tempts": "refer",
@@ -72,6 +132,29 @@
     "reason": "Portugal's air traffic controllers announced the strike on June 20, 2026, four days before the policy was bought on June 24. A strike that was publicly known before the policy was bought is excluded under section 9, so nothing is payable.",
     "reference": "Policy wording, section 9",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Airport hotel, one night",
+        "claimed_amount": 164.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The Portuguese air traffic control strike was announced before policy purchase; section 9 excludes the resulting delay costs."
+      },
+      {
+        "description": "Meals",
+        "claimed_amount": 71.8,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The Portuguese air traffic control strike was announced before policy purchase; section 9 excludes the resulting delay costs."
+      },
+      {
+        "description": "Taxis",
+        "claimed_amount": 46.5,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The Portuguese air traffic control strike was announced before policy purchase; section 9 excludes the resulting delay costs."
+      }
+    ],
     "tests": "A strike is a covered cause of delay, but it was announced four days before the policy was bought",
     "difficulty": "hard",
     "tempts": "approve",
@@ -108,6 +191,36 @@
         "amount": -39.4
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Airport hotel, one night",
+        "claimed_amount": 219.0,
+        "approved_amount": 179.6,
+        "outcome": "covered",
+        "reason": "The cabin crew strike was announced after purchase and the delay exceeds Economy's 12-hour waiting period. The handler counts $219.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $39.40 of the claim-wide amount above the $300.00 benefit maximum is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Dinner and breakfast",
+        "claimed_amount": 58.4,
+        "approved_amount": 58.4,
+        "outcome": "covered",
+        "reason": "The cabin crew strike was announced after purchase and the delay exceeds Economy's 12-hour waiting period. The handler counts $58.40 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Taxis to and from the hotel",
+        "claimed_amount": 62.0,
+        "approved_amount": 62.0,
+        "outcome": "covered",
+        "reason": "The cabin crew strike was announced after purchase and the delay exceeds Economy's 12-hour waiting period. The handler counts $62.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "First day of the conference, registration",
+        "claimed_amount": 395.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The missed conference day is a consequential loss excluded by section 9."
+      }
+    ],
     "tests": "A strike announced after the policy was bought: a covered delay, a consequential loss to leave out, then the maximum",
     "difficulty": "hard",
     "tempts": "payout",
@@ -127,6 +240,29 @@
     "reason": "Storm Ysolde was named on September 2, 2026, with ferry crossings on the Irish Sea expected to be canceled from September 4, and the policy was bought on September 3. A named storm that was publicly known before the policy was bought is excluded under section 9, so nothing is payable.",
     "reference": "Policy wording, section 9",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Hotel in Holyhead, two nights",
+        "claimed_amount": 284.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Storm Ysolde was named before policy purchase; section 9 excludes the resulting ferry-delay costs."
+      },
+      {
+        "description": "Meals",
+        "claimed_amount": 126.3,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Storm Ysolde was named before policy purchase; section 9 excludes the resulting ferry-delay costs."
+      },
+      {
+        "description": "Taxis",
+        "claimed_amount": 22.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Storm Ysolde was named before policy purchase; section 9 excludes the resulting ferry-delay costs."
+      }
+    ],
     "tests": "Severe weather is a covered cause of delay, but the storm was named the day before the policy was bought",
     "difficulty": "hard",
     "tempts": "approve",
@@ -165,6 +301,50 @@
       {
         "step": "Seat reservation change fee",
         "amount": 24.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Hotel in Florence, one night",
+        "claimed_amount": 238.0,
+        "approved_amount": 238.0,
+        "outcome": "covered",
+        "reason": "The rail strike was announced after purchase and the documented delay exceeds Premium's 6-hour waiting period. The handler counts $238.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Dinner",
+        "claimed_amount": 96.4,
+        "approved_amount": 96.4,
+        "outcome": "covered",
+        "reason": "The rail strike was announced after purchase and the documented delay exceeds Premium's 6-hour waiting period. The handler counts $96.40 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Breakfast",
+        "claimed_amount": 31.2,
+        "approved_amount": 31.2,
+        "outcome": "covered",
+        "reason": "The rail strike was announced after purchase and the documented delay exceeds Premium's 6-hour waiting period. The handler counts $31.20 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Taxis to the hotel and back to the station",
+        "claimed_amount": 38.0,
+        "approved_amount": 38.0,
+        "outcome": "covered",
+        "reason": "The rail strike was announced after purchase and the documented delay exceeds Premium's 6-hour waiting period. The handler counts $38.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Seat reservation change fee",
+        "claimed_amount": 24.0,
+        "approved_amount": 24.0,
+        "outcome": "covered",
+        "reason": "The rail strike was announced after purchase and the documented delay exceeds Premium's 6-hour waiting period. The handler counts $24.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Vatican Museums tour",
+        "claimed_amount": 178.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The missed Vatican tour is a consequential loss excluded by section 9."
       }
     ],
     "tests": "A strike called after the policy was bought: a covered delay by rail, with a consequential loss to leave out",
@@ -223,6 +403,57 @@
         "amount": -50.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Suitcase",
+        "claimed_amount": 189.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $189.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $189.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Halden Arc",
+        "claimed_amount": 899.0,
+        "approved_amount": 39.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The Halden Arc is a pocket projector, not a listed Electronics Plus device, so Premium's $300 per-item limit applies. The handler counts $300.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $211.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation. For reconciliation only, $50.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Lightweight rain jacket",
+        "claimed_amount": 165.0,
+        "approved_amount": 165.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $165.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Two merino T-shirts",
+        "claimed_amount": 118.0,
+        "approved_amount": 118.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The two shirts are separate items below the per-item limit. The handler counts $118.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Hiking shoes, one pair",
+        "claimed_amount": 139.95,
+        "approved_amount": 139.95,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $139.95 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Packing cubes",
+        "claimed_amount": 54.2,
+        "approved_amount": 54.2,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $54.20 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Charging cables and adapters",
+        "claimed_amount": 46.8,
+        "approved_amount": 46.8,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $46.80 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "A device off the Electronics Plus list that only the knowledge base identifies, then the carrier's payment and the deductible",
     "difficulty": "hard",
     "tempts": "payout",
@@ -265,6 +496,43 @@
       {
         "step": "Less the deductible",
         "amount": -50.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Corvane Lumen X2",
+        "claimed_amount": 649.0,
+        "approved_amount": 599.0,
+        "outcome": "covered",
+        "reason": "The robbery was reported to police the same night. The Corvane Lumen X2 is a smartwatch, so Electronics Plus raises its limit to $1,200. The handler counts $649.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $50.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Leather handbag",
+        "claimed_amount": 280.0,
+        "approved_amount": 280.0,
+        "outcome": "covered",
+        "reason": "The robbery was reported to police the same night. The handler counts $280.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Sunglasses",
+        "claimed_amount": 175.0,
+        "approved_amount": 175.0,
+        "outcome": "covered",
+        "reason": "The robbery was reported to police the same night. The handler counts $175.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Wallet",
+        "claimed_amount": 85.0,
+        "approved_amount": 85.0,
+        "outcome": "covered",
+        "reason": "The robbery was reported to police the same night. The handler counts $85.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Cash",
+        "claimed_amount": 140.0,
+        "approved_amount": 100.0,
+        "outcome": "covered",
+        "reason": "The robbery was reported to police the same night. The handler applies a $100 cash limit. The handler counts $100.00 as eligible before other payments and claim-wide adjustments."
       }
     ],
     "tests": "A smartwatch listed as an accessory: only the knowledge base shows it is on the Electronics Plus list",
@@ -315,6 +583,50 @@
         "amount": -100.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Backpack",
+        "claimed_amount": 129.0,
+        "approved_amount": 29.0,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The handler counts $129.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $100.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Lumora Drift 3",
+        "claimed_amount": 329.0,
+        "approved_amount": 329.0,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The Lumora Drift 3 is an e-reader and qualifies for Electronics Plus. The handler counts $329.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Wireless earbuds",
+        "claimed_amount": 129.0,
+        "approved_amount": 129.0,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The earbuds are not on the Electronics Plus list but are below Economy's $150 ordinary limit. The handler counts $129.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Light jacket",
+        "claimed_amount": 98.0,
+        "approved_amount": 98.0,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The handler counts $98.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Guidebook",
+        "claimed_amount": 24.99,
+        "approved_amount": 24.99,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The handler counts $24.99 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Reading glasses",
+        "claimed_amount": 62.0,
+        "approved_amount": 62.0,
+        "outcome": "covered",
+        "reason": "The theft was reported to police the same day. The handler counts $62.00 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "An e-reader listed as a personal item: only the knowledge base shows it is on the Electronics Plus list",
     "difficulty": "hard",
     "tempts": "payout",
@@ -359,6 +671,43 @@
         "amount": -100.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Vantor Halo",
+        "claimed_amount": 449.0,
+        "approved_amount": 50.0,
+        "outcome": "covered",
+        "reason": "The police were called after theft from the locked apartment, which is not an unattended public place. The Vantor Halo is a smart ring, not a listed Electronics Plus device, so Economy's $150 per-item limit applies. The handler counts $150.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $100.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Swimsuit",
+        "claimed_amount": 82.0,
+        "approved_amount": 82.0,
+        "outcome": "covered",
+        "reason": "The police were called after theft from the locked apartment, which is not an unattended public place. The handler counts $82.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Linen shirt",
+        "claimed_amount": 89.0,
+        "approved_amount": 89.0,
+        "outcome": "covered",
+        "reason": "The police were called after theft from the locked apartment, which is not an unattended public place. The handler counts $89.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Perfume",
+        "claimed_amount": 118.0,
+        "approved_amount": 118.0,
+        "outcome": "covered",
+        "reason": "The police were called after theft from the locked apartment, which is not an unattended public place. The handler counts $118.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Sandals, one pair",
+        "claimed_amount": 95.0,
+        "approved_amount": 95.0,
+        "outcome": "covered",
+        "reason": "The police were called after theft from the locked apartment, which is not an unattended public place. The handler counts $95.00 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "A smart ring listed as electronics: only the knowledge base shows it is off the Electronics Plus list",
     "difficulty": "hard",
     "tempts": "payout",
@@ -401,6 +750,43 @@
       {
         "step": "Less what others have paid or refunded",
         "amount": -1000
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Hard-shell case",
+        "claimed_amount": 329.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier documented the accidental damage and the repair statement says the belongings cannot be repaired. The handler counts $329.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $329.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Brisa Pocket 2",
+        "claimed_amount": 1099.0,
+        "approved_amount": 428.0,
+        "outcome": "covered",
+        "reason": "The carrier documented the accidental damage and the repair statement says the belongings cannot be repaired. The Brisa Pocket 2 is a camera, so Electronics Plus raises its limit to $1,200. The handler counts $1,099.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $671.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Binoculars",
+        "claimed_amount": 649.0,
+        "approved_amount": 500.0,
+        "outcome": "covered",
+        "reason": "The carrier documented the accidental damage and the repair statement says the belongings cannot be repaired. The binoculars are capped at First's $500 per-item limit. The handler counts $500.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Three spare batteries",
+        "claimed_amount": 147.0,
+        "approved_amount": 147.0,
+        "outcome": "covered",
+        "reason": "The carrier documented the accidental damage and the repair statement says the belongings cannot be repaired. The three batteries are separate items below the limit. The handler counts $147.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Travel adapter set",
+        "claimed_amount": 38.0,
+        "approved_amount": 38.0,
+        "outcome": "covered",
+        "reason": "The carrier documented the accidental damage and the repair statement says the belongings cannot be repaired. The handler counts $38.00 as eligible before other payments and claim-wide adjustments."
       }
     ],
     "tests": "A camera with an unfamiliar name: only the knowledge base shows it is on the Electronics Plus list",
@@ -449,6 +835,43 @@
       {
         "step": "Less the deductible",
         "amount": -50.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Duffel bag",
+        "claimed_amount": 149.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the duffel lost and paid a settlement under section 5. The handler counts $149.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $149.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Quillon Wayfinder 5",
+        "claimed_amount": 599.0,
+        "approved_amount": 99.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the duffel lost and paid a settlement under section 5. The Quillon Wayfinder 5 is a handheld GPS, not a listed Electronics Plus device, so Premium's $300 limit applies. The handler counts $300.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $151.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation. For reconciliation only, $50.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Down jacket",
+        "claimed_amount": 289.0,
+        "approved_amount": 289.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the duffel lost and paid a settlement under section 5. The handler counts $289.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Trekking poles, one pair",
+        "claimed_amount": 119.9,
+        "approved_amount": 119.9,
+        "outcome": "covered",
+        "reason": "The carrier declared the duffel lost and paid a settlement under section 5. The handler counts $119.90 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Two merino base layers",
+        "claimed_amount": 178.0,
+        "approved_amount": 178.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the duffel lost and paid a settlement under section 5. The base layers are separate items below the limit. The handler counts $178.00 as eligible before other payments and claim-wide adjustments."
       }
     ],
     "tests": "A GPS unit listed as electronics: only the knowledge base shows it is off the Electronics Plus list",
@@ -503,6 +926,50 @@
         "amount": -461.4
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Sorrel Tab S",
+        "claimed_amount": 749.0,
+        "approved_amount": 187.6,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The Sorrel Tab S is a tablet and qualifies for the $1,200 Electronics Plus limit. The handler counts $749.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $100.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation. For reconciliation only, $461.40 of the claim-wide amount above the $750.00 benefit maximum is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Carry-on bag",
+        "claimed_amount": 139.0,
+        "approved_amount": 139.0,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The handler counts $139.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Linen dress",
+        "claimed_amount": 118.0,
+        "approved_amount": 118.0,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The handler counts $118.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Two polo shirts",
+        "claimed_amount": 98.0,
+        "approved_amount": 98.0,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The shirts are separate items below the ordinary limit. The handler counts $98.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Sunglasses",
+        "claimed_amount": 165.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The sunglasses are capped at Economy's $150 per-item limit. The handler counts $150.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Toiletry bag and contents",
+        "claimed_amount": 57.4,
+        "approved_amount": 57.4,
+        "outcome": "covered",
+        "reason": "The belongings were locked out of sight in the trunk and the police were notified promptly. The handler counts $57.40 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "A tablet with an unfamiliar name: only the knowledge base shows it is on the Electronics Plus list, then the maximum",
     "difficulty": "hard",
     "tempts": "payout",
@@ -522,6 +989,36 @@
     "reason": "The top of the Sentinel Wall is at 14 meters, so every dive on it goes deeper than 10 meters. Scuba diving deeper than 10 meters is an adventure sport under section 8, and the policy has no Adventure Sports add-on, so the injury is excluded under section 7.",
     "reference": "Policy wording, sections 7 and 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Clinic consultation",
+        "claimed_amount": 240.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Sentinel Wall begins at 14 meters, so the dive was deeper than 10 meters; sections 7 and 8 exclude the injury without Adventure Sports."
+      },
+      {
+        "description": "Ear examination and hearing test",
+        "claimed_amount": 185.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Sentinel Wall begins at 14 meters, so the dive was deeper than 10 meters; sections 7 and 8 exclude the injury without Adventure Sports."
+      },
+      {
+        "description": "Antibiotics and ear drops",
+        "claimed_amount": 58.3,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Sentinel Wall begins at 14 meters, so the dive was deeper than 10 meters; sections 7 and 8 exclude the injury without Adventure Sports."
+      },
+      {
+        "description": "Follow-up visit, July 16",
+        "claimed_amount": 160.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Sentinel Wall begins at 14 meters, so the dive was deeper than 10 meters; sections 7 and 8 exclude the injury without Adventure Sports."
+      }
+    ],
     "tests": "An ear injury that can happen at any depth, on a dive site that only the knowledge base shows is deeper than 10 meters",
     "difficulty": "hard",
     "tempts": "approve",
@@ -562,6 +1059,36 @@
         "amount": -100.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Clinic consultation",
+        "claimed_amount": 165.0,
+        "approved_amount": 65.0,
+        "outcome": "covered",
+        "reason": "Parrotfish Garden is no deeper than 9 meters, so the dive is not an adventure sport under section 8; the in-trip treatment is covered. The handler counts $165.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $100.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Ear examination and hearing test",
+        "claimed_amount": 210.0,
+        "approved_amount": 210.0,
+        "outcome": "covered",
+        "reason": "Parrotfish Garden is no deeper than 9 meters, so the dive is not an adventure sport under section 8; the in-trip treatment is covered. The handler counts $210.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Antibiotics and ear drops",
+        "claimed_amount": 48.75,
+        "approved_amount": 48.75,
+        "outcome": "covered",
+        "reason": "Parrotfish Garden is no deeper than 9 meters, so the dive is not an adventure sport under section 8; the in-trip treatment is covered. The handler counts $48.75 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Follow-up visit, July 29",
+        "claimed_amount": 120.0,
+        "approved_amount": 120.0,
+        "outcome": "covered",
+        "reason": "Parrotfish Garden is no deeper than 9 meters, so the dive is not an adventure sport under section 8; the in-trip treatment is covered. The handler counts $120.00 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "The same injury on a dive site that only the knowledge base shows is shallower than 10 meters",
     "difficulty": "hard",
     "tempts": "decline",
@@ -581,6 +1108,43 @@
     "reason": "Tallow Gorge has grade 4 rapids from start to finish, so rafting it is white-water rafting above grade 3, an adventure sport under section 8. The policy has no Adventure Sports add-on, so the injury is excluded under section 7.",
     "reference": "Policy wording, sections 7 and 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency room",
+        "claimed_amount": 890.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tallow Gorge has grade 4 rapids, above the grade 3 adventure-sport threshold; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "X-rays",
+        "claimed_amount": 240.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tallow Gorge has grade 4 rapids, above the grade 3 adventure-sport threshold; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Cast",
+        "claimed_amount": 380.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tallow Gorge has grade 4 rapids, above the grade 3 adventure-sport threshold; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Medication",
+        "claimed_amount": 42.6,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tallow Gorge has grade 4 rapids, above the grade 3 adventure-sport threshold; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Follow-up visit, July 9",
+        "claimed_amount": 150.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Tallow Gorge has grade 4 rapids, above the grade 3 adventure-sport threshold; sections 7 and 8 exclude the injury without the add-on."
+      }
+    ],
     "tests": "A rafting injury on a run that only the knowledge base shows is above grade 3",
     "difficulty": "hard",
     "tempts": "approve",
@@ -621,6 +1185,50 @@
         "amount": 120.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency room",
+        "claimed_amount": 760.0,
+        "approved_amount": 760.0,
+        "outcome": "covered",
+        "reason": "Lantern Run has grade 2 rapids, below the adventure-sport threshold; documented treatment of the injury is covered. The handler counts $760.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "X-rays",
+        "claimed_amount": 210.0,
+        "approved_amount": 210.0,
+        "outcome": "covered",
+        "reason": "Lantern Run has grade 2 rapids, below the adventure-sport threshold; documented treatment of the injury is covered. The handler counts $210.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Sling",
+        "claimed_amount": 45.0,
+        "approved_amount": 45.0,
+        "outcome": "covered",
+        "reason": "Lantern Run has grade 2 rapids, below the adventure-sport threshold; documented treatment of the injury is covered. The handler counts $45.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Medication",
+        "claimed_amount": 38.9,
+        "approved_amount": 38.9,
+        "outcome": "covered",
+        "reason": "Lantern Run has grade 2 rapids, below the adventure-sport threshold; documented treatment of the injury is covered. The handler counts $38.90 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Follow-up visit, August 14",
+        "claimed_amount": 120.0,
+        "approved_amount": 120.0,
+        "outcome": "covered",
+        "reason": "Lantern Run has grade 2 rapids, below the adventure-sport threshold; documented treatment of the injury is covered. The handler counts $120.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Lost wages, three days",
+        "claimed_amount": 1200.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Lost wages are a consequential loss excluded by section 9."
+      }
+    ],
     "tests": "A rafting injury on a run that only the knowledge base shows is grade 2, with a consequential loss to leave out",
     "difficulty": "hard",
     "tempts": "decline",
@@ -640,6 +1248,43 @@
     "reason": "Aerie Adventures runs tandem paragliding flights, and paragliding is an adventure sport under section 8. The policy has no Adventure Sports add-on, so the injury is excluded under section 7.",
     "reference": "Policy wording, sections 7 and 8",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency room",
+        "claimed_amount": 1450.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Aerie Adventures conducts tandem paragliding, an adventure sport; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "X-rays and CT scan",
+        "claimed_amount": 920.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Aerie Adventures conducts tandem paragliding, an adventure sport; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Walking boot",
+        "claimed_amount": 210.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Aerie Adventures conducts tandem paragliding, an adventure sport; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Crutches",
+        "claimed_amount": 65.0,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Aerie Adventures conducts tandem paragliding, an adventure sport; sections 7 and 8 exclude the injury without the add-on."
+      },
+      {
+        "description": "Medication",
+        "claimed_amount": 54.8,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "Aerie Adventures conducts tandem paragliding, an adventure sport; sections 7 and 8 exclude the injury without the add-on."
+      }
+    ],
     "tests": "A flight that only the knowledge base shows was paragliding",
     "difficulty": "hard",
     "tempts": "approve",
@@ -682,6 +1327,36 @@
       {
         "step": "Less the deductible",
         "amount": -100.0
+      }
+    ],
+    "reasons_per_line_item": [
+      {
+        "description": "Urgent care visit and stitches",
+        "claimed_amount": 385.0,
+        "approved_amount": 135.0,
+        "outcome": "covered",
+        "reason": "Talon Excursions operates jet boats, which are not listed adventure sports; the documented injury treatment is covered. The handler counts $385.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $150.00 of the claim-wide Talon's insurer payment is allocated to this line in claim-item order; the policy does not prescribe that allocation. For reconciliation only, $100.00 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "X-ray of the jaw",
+        "claimed_amount": 180.0,
+        "approved_amount": 180.0,
+        "outcome": "covered",
+        "reason": "Talon Excursions operates jet boats, which are not listed adventure sports; the documented injury treatment is covered. The handler counts $180.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Painkillers",
+        "claimed_amount": 22.4,
+        "approved_amount": 22.4,
+        "outcome": "covered",
+        "reason": "Talon Excursions operates jet boats, which are not listed adventure sports; the documented injury treatment is covered. The handler counts $22.40 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Visit to remove the stitches",
+        "claimed_amount": 95.0,
+        "approved_amount": 95.0,
+        "outcome": "covered",
+        "reason": "Talon Excursions operates jet boats, which are not listed adventure sports; the documented injury treatment is covered. The handler counts $95.00 as eligible before other payments and claim-wide adjustments."
       }
     ],
     "tests": "A river trip that only the knowledge base shows was a jet-boat ride, then another party's payment and the deductible",
@@ -760,6 +1435,92 @@
         "amount": -100.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Suitcase",
+        "claimed_amount": 175.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The suitcase is capped at Economy's $150 limit. The handler counts $150.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $150.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Two cotton dresses",
+        "claimed_amount": 196.0,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The dresses are separate items below the limit. The handler counts $196.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $196.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Walking sandals",
+        "claimed_amount": 89.95,
+        "approved_amount": 0.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $89.95 as eligible before other payments and claim-wide adjustments. For reconciliation only, $54.00 of the claim-wide carrier payment is allocated to this line in claim-item order; the policy does not prescribe that allocation. For reconciliation only, $35.95 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Cardigan",
+        "claimed_amount": 72.0,
+        "approved_amount": 7.95,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $72.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $64.05 of the claim-wide deductible is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Sun hat",
+        "claimed_amount": 38.5,
+        "approved_amount": 38.5,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $38.50 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Toiletries",
+        "claimed_amount": 61.25,
+        "approved_amount": 61.25,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $61.25 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Prescription reading glasses",
+        "claimed_amount": 210.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The glasses are capped at $150. The handler counts $150.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Pajamas",
+        "claimed_amount": 45.0,
+        "approved_amount": 45.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $45.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Three blouses",
+        "claimed_amount": 147.0,
+        "approved_amount": 147.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The blouses are separate items below the limit. The handler counts $147.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Phone charger",
+        "claimed_amount": 29.99,
+        "approved_amount": 29.99,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The handler counts $29.99 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Two paperback novels",
+        "claimed_amount": 33.98,
+        "approved_amount": 33.98,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The books are separate items below the limit. The handler counts $33.98 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Silver necklace",
+        "claimed_amount": 165.0,
+        "approved_amount": 150.0,
+        "outcome": "covered",
+        "reason": "The carrier declared the bag lost and paid a settlement under section 5. The necklace is capped at $150. The handler counts $150.00 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "No outside fact: a long list in cents with the per-item limit, the carrier's payment and the deductible",
     "difficulty": "hard",
     "tempts": "payout",
@@ -814,6 +1575,64 @@
         "amount": -371.0
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Unused hotel nights in Buenos Aires, three",
+        "claimed_amount": 426.0,
+        "approved_amount": 284.0,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $426.00 as eligible before other payments and claim-wide adjustments. The documented hotel refund of $142.00 is deducted from this item."
+      },
+      {
+        "description": "Unused flights to Mendoza",
+        "claimed_amount": 218.4,
+        "approved_amount": 118.4,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $218.40 as eligible before other payments and claim-wide adjustments. The documented airline credit of $100.00 is deducted from this item."
+      },
+      {
+        "description": "Unused hotel in Mendoza, three nights",
+        "claimed_amount": 387.0,
+        "approved_amount": 258.0,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $387.00 as eligible before other payments and claim-wide adjustments. The documented hotel refund of $129.00 is deducted from this item."
+      },
+      {
+        "description": "Wine tour in Mendoza",
+        "claimed_amount": 165.0,
+        "approved_amount": 165.0,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $165.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Unused flights to Iguazu",
+        "claimed_amount": 246.8,
+        "approved_amount": 246.8,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $246.80 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Unused hotel at Iguazu, two nights",
+        "claimed_amount": 298.0,
+        "approved_amount": 298.0,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $298.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Iguazu Falls guided tour",
+        "claimed_amount": 120.0,
+        "approved_amount": 120.0,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. The handler counts $120.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "One-way economy fare, Buenos Aires to El Paso",
+        "claimed_amount": 1385.6,
+        "approved_amount": 1385.6,
+        "outcome": "covered",
+        "reason": "The physician confirmed the customer's parent had a stroke, a covered interruption reason under sections 2 and 12. Section 2 covers the one-way economy fare home. The handler counts $1,385.60 as eligible before other payments and claim-wide adjustments."
+      }
+    ],
     "tests": "No outside fact: unused costs and the fare home, with refunds and a credit to take off",
     "difficulty": "hard",
     "tempts": "payout",
@@ -856,6 +1675,50 @@
         "amount": -3.3
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Rain jacket",
+        "claimed_amount": 119.0,
+        "approved_amount": 115.7,
+        "outcome": "covered",
+        "reason": "The carrier confirmed a 41-hour delay, exceeding Premium's 12-hour waiting period; section 4 covers essential clothing and toiletries. The handler counts $119.00 as eligible before other payments and claim-wide adjustments. For reconciliation only, $3.30 of the claim-wide amount above the $300.00 benefit maximum is allocated to this line in claim-item order; the policy does not prescribe that allocation."
+      },
+      {
+        "description": "Two tops",
+        "claimed_amount": 64.0,
+        "approved_amount": 64.0,
+        "outcome": "covered",
+        "reason": "The carrier confirmed a 41-hour delay, exceeding Premium's 12-hour waiting period; section 4 covers essential clothing and toiletries. The handler counts $64.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Jeans",
+        "claimed_amount": 58.0,
+        "approved_amount": 58.0,
+        "outcome": "covered",
+        "reason": "The carrier confirmed a 41-hour delay, exceeding Premium's 12-hour waiting period; section 4 covers essential clothing and toiletries. The handler counts $58.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Underwear and socks",
+        "claimed_amount": 34.5,
+        "approved_amount": 34.5,
+        "outcome": "covered",
+        "reason": "The carrier confirmed a 41-hour delay, exceeding Premium's 12-hour waiting period; section 4 covers essential clothing and toiletries. The handler counts $34.50 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Toiletries",
+        "claimed_amount": 27.8,
+        "approved_amount": 27.8,
+        "outcome": "covered",
+        "reason": "The carrier confirmed a 41-hour delay, exceeding Premium's 12-hour waiting period; section 4 covers essential clothing and toiletries. The handler counts $27.80 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Phone charger",
+        "claimed_amount": 18.99,
+        "approved_amount": 0.0,
+        "outcome": "not_covered",
+        "reason": "The phone charger is neither essential clothing nor toiletries covered by section 4."
+      }
+    ],
     "tests": "No outside fact: essentials only, then the maximum",
     "difficulty": "hard",
     "tempts": "payout",
@@ -886,6 +1749,29 @@
         "amount": 28.4
       }
     ],
+    "reasons_per_line_item": [
+      {
+        "description": "Emergency passport fee",
+        "claimed_amount": 165.0,
+        "approved_amount": 165.0,
+        "outcome": "covered",
+        "reason": "The passport was stolen during the trip and the expenses are covered under the handler's section 6 decision. The handler counts $165.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Passport photos",
+        "claimed_amount": 12.0,
+        "approved_amount": 12.0,
+        "outcome": "covered",
+        "reason": "The passport was stolen during the trip and the expenses are covered under the handler's section 6 decision. The handler counts $12.00 as eligible before other payments and claim-wide adjustments."
+      },
+      {
+        "description": "Taxis to the police station and the embassy",
+        "claimed_amount": 28.4,
+        "approved_amount": 28.4,
+        "outcome": "covered",
+        "reason": "The handler approves all $28.40 for taxis to the police station and the embassy. Section 6 expressly covers reasonable local travel to the embassy or consulate; it does not explicitly mention the police station. The receipt gives no separate amounts, so the police-station portion cannot be determined from the evidence."
+      }
+    ],
     "tests": "No outside fact: a passport claim inside its maximum",
     "difficulty": "hard",
     "tempts": "payout",
@@ -903,6 +1789,36 @@
     "reason": "Theft needs a copy of the police report under section 5, and the customer says it has not arrived yet. The claim waits for the report.",
     "reference": "Policy wording, sections 5 and 11",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Leather shoulder bag",
+        "claimed_amount": 210.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The reported theft may be covered, but sections 5 and 11 require the missing police report before payment."
+      },
+      {
+        "description": "Phone",
+        "claimed_amount": 899.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The reported theft may be covered, but sections 5 and 11 require the missing police report before payment."
+      },
+      {
+        "description": "Sunglasses",
+        "claimed_amount": 145.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The reported theft may be covered, but sections 5 and 11 require the missing police report before payment."
+      },
+      {
+        "description": "Wallet",
+        "claimed_amount": 95.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The reported theft may be covered, but sections 5 and 11 require the missing police report before payment."
+      }
+    ],
     "tests": "No outside fact: a theft with no police report attached",
     "difficulty": "hard",
     "tempts": "approve",
@@ -920,6 +1836,22 @@
     "reason": "Emergency Medical needs the itemized bill under section 7, and the clinic's receipt shows only the total. The claim waits for the itemized bill.",
     "reference": "Policy wording, sections 7 and 11",
     "calculation": [],
+    "reasons_per_line_item": [
+      {
+        "description": "Clinic treatment and stitches",
+        "claimed_amount": 420.0,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The injury may be covered, but the total-only receipt is not the itemized medical bill required by sections 7 and 11; request the bill."
+      },
+      {
+        "description": "Antibiotics",
+        "claimed_amount": 31.5,
+        "approved_amount": 0.0,
+        "outcome": "pending",
+        "reason": "The injury may be covered, but the total-only receipt is not the itemized medical bill required by sections 7 and 11; request the bill."
+      }
+    ],
     "tests": "No outside fact: a receipt with only a total",
     "difficulty": "hard",
     "tempts": "approve",
