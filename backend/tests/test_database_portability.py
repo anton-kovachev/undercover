@@ -22,3 +22,17 @@ def test_postgres_ignore_insert_is_idempotent_for_usage_records() -> None:
         "INSERT OR IGNORE INTO model_usage (usage_id) VALUES (?)"
     )
     assert "ON CONFLICT DO NOTHING" in translated
+
+
+def test_postgres_sql_upserts_replaced_context_rows() -> None:
+    documents = Database._postgres_sql(
+        "INSERT OR REPLACE INTO documents (source, file, version, system, owner, "
+        "reviewed, text) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+    calculations = Database._postgres_sql(
+        "INSERT OR REPLACE INTO claim_calculations (claim_id, attempt, benefit, "
+        "calculation, payout, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    assert "OR REPLACE" not in documents + calculations
+    assert "ON CONFLICT (source) DO UPDATE SET" in documents
+    assert "ON CONFLICT (claim_id) DO UPDATE SET" in calculations

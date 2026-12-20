@@ -845,6 +845,22 @@ class Database:
         statement = statement.replace("INSERT OR REPLACE INTO", "INSERT INTO")
         if "INSERT INTO reference" in statement and "ON CONFLICT" not in statement:
             statement += " ON CONFLICT (kind, key) DO UPDATE SET data = EXCLUDED.data"
+        if "INSERT INTO documents" in statement and "ON CONFLICT" not in statement:
+            statement += (
+                " ON CONFLICT (source) DO UPDATE SET file = EXCLUDED.file, "
+                "version = EXCLUDED.version, system = EXCLUDED.system, "
+                "owner = EXCLUDED.owner, reviewed = EXCLUDED.reviewed, "
+                "text = EXCLUDED.text"
+            )
+        if (
+            "INSERT INTO claim_calculations" in statement
+            and "ON CONFLICT" not in statement
+        ):
+            statement += (
+                " ON CONFLICT (claim_id) DO UPDATE SET attempt = EXCLUDED.attempt, "
+                "benefit = EXCLUDED.benefit, calculation = EXCLUDED.calculation, "
+                "payout = EXCLUDED.payout, created_at = EXCLUDED.created_at"
+            )
         if "INSERT INTO claims" in statement and "ON CONFLICT" not in statement:
             statement += " ON CONFLICT (claim_id) DO NOTHING"
         if "INSERT INTO payments" in statement and "ON CONFLICT" not in statement:
