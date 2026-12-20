@@ -59,14 +59,35 @@ Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `decided`.
 
 ### Architecture
 
-```text
-Dashboard (Next.js, :3000) --/api/*--> Backend (FastAPI + PostgreSQL, :8000) <--HTTP-- Agent service (:8002)
-                                              ^                                                  |
-                                              +---------- events, decisions, payments -----------+
+```mermaid
+flowchart LR
+    Handler([Handler]) --> Dashboard["Dashboard<br/>Next.js :3000"]
+    Dashboard -- "/api/* (proxied, BACKEND_URL)" --> Backend["Backend<br/>FastAPI :8000"]
+    Backend -- "read/write" --> DB[("PostgreSQL / Supabase<br/>records + LangGraph checkpoints")]
+    Backend -- "start, resume, cancel runs<br/>(UNDERCOVER_AGENT)" --> Agent["Agent service<br/>LangGraph :8002"]
+    Agent -- "events, decisions, payments<br/>(API key)" --> Backend
+    Agent -- "model calls" --> LLM["OpenRouter LLMs"]
+    Agent -- "context lookups, MCP<br/>direct (local)" --> Context["Context layer<br/>MCP server :8006"]
+    Agent -. "context + payment tools<br/>(UNDERCOVER_GATEWAY_URL, SigV4)" .-> Gateway["AgentCore Gateway<br/>+ Policy"]
+    Gateway -.-> Context
+    Gateway -.-> Backend
+    Agent -. "optional: save / search<br/>(UNDERCOVER_MEMORY_*)" .-> Memory["Customer memory<br/>S3 + S3 Vectors + SageMaker"]
+    Context -- "governed files<br/>context/" --> Files[("Policy wording, plans,<br/>claims manual")]
 ```
 
+Solid arrows are the local setup (`npm run dev`). Dashed arrows are optional and only used when their environment variables are set: the Gateway route on AWS, and customer memory.
+
+| Service | Role | Calls | Called by |
+|---|---|---|---|
+| Dashboard | Handler UI | Backend, through the Next.js proxy | Handlers |
+| Backend | System of record and rules: claims, decisions, payouts, auth, queue and evaluations | Database, Agent | Dashboard, Agent, Gateway |
+| Agent | LangGraph claim work and the improver | Backend, LLMs, Context layer or Gateway, memory | Backend |
+| Context layer | Read-only MCP server for the business's documents, plans and rules | Its governed `context/` files | Agent, or the Gateway |
+| Gateway | Policy-checked tool access on AWS (optional) | Context layer, Backend | Agent |
+| Customer memory | Per-customer notes (optional) | S3, S3 Vectors, SageMaker | Agent |
+
 - The dashboard calls `/api/...` and Next.js forwards those calls to the backend (`BACKEND_URL`).
-- The backend owns all data and rules. The agent only ever talks to the backend's HTTP API, never to the database.
+- The backend owns all data and rules. The agent talks to the backend's HTTP API, never to the database, and reads the business's documents through the context layer.
 - Clicking **Run agent** calls `POST /api/claims/{id}/run`, and the backend runs the agent in a background task.
 - The database is PostgreSQL/Supabase from `DATABASE_URL`, and is seeded idempotently from `data/`. The `undercover` schema contains both application records and LangGraph checkpoints. SQLite is limited to offline tests and demo mode.
 
