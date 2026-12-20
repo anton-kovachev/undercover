@@ -17,6 +17,7 @@ from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
 from agent.context import Route, ToolRefusal
+from agent.memory import memory_from_env, save_pending
 from agent.middleware import MAX_REASONING_CHARACTERS, clip, reasoning
 from agent.screening import (
     record_screening_usage,
@@ -112,7 +113,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
 ) -> Any:
     """Build a durable claim graph for one backend client."""
     route = Route()
-    tools = build_durable_tools(api, claim_id, route)
+    memory = None if evaluation_id else memory_from_env()
+    tools = build_durable_tools(api, claim_id, route, memory)
     model_with_tools = llm.bind_tools(tools)
 
     def screen(state: ClaimState) -> dict[str, object]:
@@ -308,6 +310,15 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         """Send a Gateway-refused payment to a handler for sign-off."""
         return "approval" if state.get("held") else "done"
 
+    def remember(state: ClaimState) -> dict[str, object]:
+        """Save this claim's pending memory; a failure never touches the decision."""
+        if memory is not None:
+            for failure in save_pending(api, memory, state["claim_id"]):
+                _record_activity(
+                    api, state["claim_id"], run_id, "memory_warning", clip(failure)
+                )
+        return {}
+
     def done(state: ClaimState) -> dict[str, str]:
         """Return the model's final response."""
         claim = api.get_claim(state["claim_id"])
@@ -351,6 +362,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     builder.add_node("approval", approval)
     builder.add_node("pay", pay)
     builder.add_node("done", done)
+    builder.add_node("remember", remember)
     builder.add_edge(START, "screen")
     builder.add_conditional_edges(
         "screen", after_screen, {"agent": "agent", "done": "done"}
@@ -371,9 +383,10 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         {"done": "done", "agent": "agent"},
     )
     builder.add_conditional_edges(
-        "pay", after_pay, {"approval": "approval", "done": END}
+        "pay", after_pay, {"approval": "approval", "done": "remember"}
     )
-    builder.add_edge("done", END)
+    builder.add_edge("done", "remember")
+    builder.add_edge("remember", END)
     return builder.compile(checkpointer=_checkpointer())
 
 

@@ -566,3 +566,21 @@ def test_a_failed_post_sign_off_dispatch_is_recorded_as_a_retryable_error(
     full = durable_client.get(f"/api/claims/{CLAIM}").json()
     assert full["status"] == "decided"
     assert "agent service unreachable" not in str(full["events"])
+
+
+def test_memory_is_queued_once_for_an_agent_decision_only_when_enabled(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(client, 400)
+    assert client.get("/api/memory-tasks").json() == []
+    monkeypatch.setenv("UNDERCOVER_MEMORY_BUCKET", "objects")
+    client.post("/api/claims/CLM-1002/start")
+    body = decision("decline", 0)
+    client.post("/api/claims/CLM-1002/decision", json=body)
+    client.post("/api/claims/CLM-1002/decision", json=body)
+    tasks = client.get("/api/memory-tasks").json()
+    assert [task["claim_id"] for task in tasks] == ["CLM-1002"]
+    assert tasks[0]["payload"]["decision"] == "decline"
+    done = client.post(f"/api/memory-tasks/{tasks[0]['task_id']}/done")
+    assert done.status_code == 200
+    assert client.get("/api/memory-tasks").json() == []

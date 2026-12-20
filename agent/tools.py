@@ -10,6 +10,7 @@ from langchain_core.tools import BaseTool, tool
 
 from agent.api import BackendApi
 from agent.context import Lookup, Route
+from agent.memory import CustomerMemory
 
 AGENT_MAKER = "UnderCover Agent"
 BINARY_OPERATORS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
@@ -371,8 +372,33 @@ def build_action_tools(api: BackendApi) -> list[BaseTool]:
     return [submit_decision, pay_claim]
 
 
+def build_memory_tool(
+    api: BackendApi, claim_id: str | None, memory: CustomerMemory
+) -> BaseTool:
+    """Search the memories of the claim's own customer; the model cannot choose."""
+
+    @tool
+    def search_memory(query: str) -> str:
+        """Search what is remembered about this claim's customer from earlier claims."""
+        if claim_id is None:
+            return "Memory search refused: no claim is bound."
+        claim = api.get_claim(claim_id)
+        try:
+            found = memory.search(
+                str(claim["customer_id"]), query, exclude_claim=claim_id
+            )
+        except Exception as error:  # noqa: BLE001
+            return f"Memory search refused: {error}"
+        return "\n".join(found) if found else "No earlier memories for this customer."
+
+    return search_memory
+
+
 def build_durable_tools(
-    api: BackendApi, claim_id: str | None = None, route: Route | None = None
+    api: BackendApi,
+    claim_id: str | None = None,
+    route: Route | None = None,
+    memory: CustomerMemory | None = None,
 ) -> list[BaseTool]:
     """Build claim tools without exposing direct payment to the model."""
 
@@ -390,7 +416,11 @@ def build_durable_tools(
         )
         return f"Decision recorded. The claim is now {claim['status']}."
 
-    return [*build_read_tools(api, claim_id, route), submit_decision]
+    return [
+        *build_read_tools(api, claim_id, route),
+        *([build_memory_tool(api, claim_id, memory)] if memory else []),
+        submit_decision,
+    ]
 
 
 def build_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:

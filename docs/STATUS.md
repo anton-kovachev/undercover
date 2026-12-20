@@ -5,8 +5,9 @@
 Done and tested offline: the context MCP server, documents/plans seeded into the
 database, the section-14 decision record (calculation match, maker, manual
 version), the Gateway hold route, and the agent's context tools, Gateway route
-and refusal handling (stand-in tested). Not done: memory (Phase 4: `search_memory`,
-save node, reconcile command, notebook updates), dashboard panels (Phase 5),
+and refusal handling (stand-in tested), plus the Phase 4 agent memory (S3 store,
+queued tasks, save node, `search_memory`, `agent.reconcile`), all tested with stub
+AWS clients. Not done: the Day 3 notebook Parts 4-6 rewrite, dashboard panels (Phase 5),
 `npm run seed`, and any live Gateway/AWS/SageMaker check.
 
 ## Week 3 S3 memory replacement

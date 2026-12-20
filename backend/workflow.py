@@ -3,6 +3,7 @@
 from backend.claims import ClaimRepository, EventRepository, now
 from backend.database import Database
 from backend.documents import CLAIMS_MANUAL, DocumentRepository
+from backend.memory import MemoryTaskRepository, memory_enabled
 from backend.models import (
     Claim,
     ClaimErrorRequest,
@@ -39,6 +40,9 @@ class WorkflowError(Exception):
 
 def _cents(amount: float) -> float:
     return round(amount, 2)
+
+
+SECURITY_CHECK = "the security check"
 
 
 class ClaimWorkflow:
@@ -104,7 +108,28 @@ class ClaimWorkflow:
                 calculation,
                 DocumentRepository(self._db).version(CLAIMS_MANUAL) or "unknown",
             )
+            self._queue_memory(claim, request)
         return self._load(claim_id)
+
+    def _queue_memory(self, claim: Claim, request: DecisionRequest) -> None:
+        """Queue a customer memory for a real, agent-made decision."""
+        if (
+            memory_enabled()
+            and request.decision is not DecisionType.REFER
+            and request.decided_by != SECURITY_CHECK
+            and not self._is_evaluation_copy(claim.claim_id)
+        ):
+            MemoryTaskRepository(self._db).queue(
+                {
+                    "claim_id": claim.claim_id,
+                    "customer_id": claim.customer_id,
+                    "claim_type": claim.claim_type,
+                    "decision": request.decision.value,
+                    "payout": request.payout,
+                    "reason": request.reason,
+                    "policy_section": request.policy_section,
+                }
+            )
 
     def hold_payment(self, claim_id: str, request: HoldRequest) -> Claim:
         """Hold an approved, unpaid claim for a handler after the Gateway refused."""

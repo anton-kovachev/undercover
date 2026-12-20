@@ -279,6 +279,15 @@ class BackendApi:
             "POST", f"/api/claims/{claim_id}/gateway-hold", {"reason": reason}
         )
 
+    def memory_tasks(self) -> list[JsonObject]:
+        """List the pending customer-memory writes."""
+        return self._request("GET", "/api/memory-tasks")
+
+    def finish_memory_task(self, task_id: str, error: str | None = None) -> JsonObject:
+        """Mark a memory write saved, or keep it pending with its error."""
+        path = f"/api/memory-tasks/{task_id}/{'failed' if error else 'done'}"
+        return self._request("POST", path, {"error": error} if error else None)
+
     def record_model_usage(self, usage: JsonObject) -> None:
         """Record one model reply's usage metadata."""
         self._request("POST", "/api/usage/model", usage)
