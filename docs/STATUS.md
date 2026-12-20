@@ -10,16 +10,16 @@ queued tasks, save node, `search_memory`, `agent.reconcile`), all tested with st
 AWS clients. The dashboard shows a "Context used" panel with file, system, owner and review
 date, the decision maker, manual version and calculation, and a Gateway-refusal
 notice on held claims (component tests only; Playwright not run). `npm run seed`
-reloads the database from `data/` and `context/`. Not done: the Day 3 notebook
-Parts 4-6 rewrite, Playwright/Cypress runs,
-`npm run seed`, and any live Gateway/AWS/SageMaker check.
+reloads the database from `data/` and `context/`. `labs/week3day3.ipynb` Part 4-6 now use the S3 memory with SageMaker
+(`labs/week3day3_memory.py`, offline-tested with stub clients). Not done: Playwright/Cypress runs
+and any live Gateway/AWS/SageMaker check.
 
 ## Week 3 S3 memory replacement
 
 The S3 memory replacement is in progress, not deployed. A standalone lab
 prototype and offline tests exist, and the Day 3-5 product briefs describe
-the intended S3-based memory. The notebooks still use AgentCore Memory; the
-Day 3 context build and the later Runtime and Copilot builds are not present
+the intended S3-based memory. `labs/week3day3.ipynb` uses it; the other notebooks
+still use AgentCore Memory, and the and the later Runtime and Copilot builds are not present
 to integrate with. See `docs/MEMORY_S3.md` for limitations and remaining work.
 
 ## Secure plan

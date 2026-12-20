@@ -82,3 +82,5 @@ labs/*_desk/
 .DS_Store
 Thumbs.db
 qdrant_data/
+# Lab memory state
+labs/.week3day3_memory.json

@@ -354,7 +354,7 @@ This week UnderCover goes into production on AWS, and the free route uses Render
 - To start from my build: `git checkout week3day3-start`
 - Product brief: [labs/week3day3_product_CONTEXT.md](labs/week3day3_product_CONTEXT.md), copied to `docs/CONTEXT.md`
 - My build: `git checkout week3day3-end`
-- Lab: [labs/week3day3.ipynb](labs/week3day3.ipynb) on AWS, or [labs/week3day3free.ipynb](labs/week3day3free.ipynb) on your own computer
+- Lab: [labs/week3day3.ipynb](labs/week3day3.ipynb) on AWS, with the S3 + SageMaker memory set up by [labs/week3day3_memory.py](labs/week3day3_memory.py), or [labs/week3day3free.ipynb](labs/week3day3free.ipynb) on your own computer
 
 **Day 4: Production Deployment**
 

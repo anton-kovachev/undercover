@@ -107,6 +107,10 @@ class CustomerMemory:
             f"customers/{_identifier(customer_id)}/claim/{_identifier(claim_id)}.json"
         )
 
+    def embed(self, text: str) -> list[float]:
+        """Embed text with the configured endpoint, validating the contract."""
+        return self._embedding(text)
+
     def _embedding(self, text: str) -> list[float]:
         response = self.runtime.invoke_endpoint(
             EndpointName=self.config.endpoint,
