@@ -9,7 +9,6 @@ def policy() -> dict[str, object]:
     records = json.loads(
         (Path(__file__).parents[2] / "data" / "policies.json").read_text()
     )
-    plans = json.loads((Path(__file__).parents[2] / "data" / "plans.json").read_text())
     record = records[0]
     return {
         "plan": record["plan"],
@@ -18,7 +17,6 @@ def policy() -> dict[str, object]:
         "trip": {
             "trip_cost": record["trip"]["trip_cost"],
         },
-        "_plans": plans,
     }
 
 

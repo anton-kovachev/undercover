@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.database import Database
 from backend.reference import HANDLERS, ReferenceStore
+from backend.testing import record_calculation
 
 CLAIM = "CLM-1001"
 HANDLER = "HND-01"
@@ -17,6 +18,7 @@ def decision(kind: str, payout: float) -> dict[str, Any]:
         "payout": payout,
         "reason": "The claim is covered.",
         "policy_section": "Section 3",
+        "decided_by": "UnderCover Agent v1",
     }
 
 
@@ -28,6 +30,7 @@ def claim_with_amount(db: Database, amount: float) -> None:
 
 def approve(client: TestClient, payout: float) -> dict[str, Any]:
     assert client.post(f"/api/claims/{CLAIM}/start").status_code == 200
+    record_calculation(client, CLAIM, payout)
     response = client.post(
         f"/api/claims/{CLAIM}/decision", json=decision("approve", payout)
     )
@@ -309,10 +312,50 @@ def test_non_finite_amounts_are_rejected(client: TestClient, literal: str) -> No
     assert response.status_code == 422
 
 
-def test_decision_needs_a_reason_and_a_section(client: TestClient) -> None:
+@pytest.mark.parametrize("field", ["reason", "policy_section", "decided_by"])
+def test_decision_needs_a_reason_a_section_and_a_maker(
+    client: TestClient, field: str
+) -> None:
+    body = {**decision("decline", 0), field: " "}
+    response = client.post("/api/claims/CLM-9999/decision", json=body)
+    assert response.status_code == 422
+    assert "section 14" in response.json()["detail"]
+
+
+def test_an_approval_needs_the_calculation_it_pays(client: TestClient) -> None:
     client.post(f"/api/claims/{CLAIM}/start")
-    body = {**decision("decline", 0), "reason": ""}
-    assert client.post(f"/api/claims/{CLAIM}/decision", json=body).status_code == 422
+    response = client.post(
+        f"/api/claims/{CLAIM}/decision", json=decision("approve", 300)
+    )
+    assert response.status_code == 422
+    assert "calculate the payout" in response.json()["detail"]
+    record_calculation(client, CLAIM, 200)
+    response = client.post(
+        f"/api/claims/{CLAIM}/decision", json=decision("approve", 300)
+    )
+    assert response.status_code == 422
+    assert "calculated $200.00" in response.json()["detail"]
+    response = client.post(
+        f"/api/claims/{CLAIM}/decision", json=decision("approve", 200)
+    )
+    record = response.json()
+    assert record["decided_by"] == "UnderCover Agent v1"
+    assert record["manual_version"] == "2026.2"
+    assert record["calculation"][-1]["amount"] is not None
+
+
+def test_a_gateway_refused_payment_is_held_for_sign_off_and_paid_once(
+    client: TestClient,
+) -> None:
+    approve(client, 400)
+    held = client.post(
+        f"/api/claims/{CLAIM}/gateway-hold", json={"reason": "Policy refused"}
+    )
+    assert held.status_code == 200
+    assert held.json()["status"] == "waiting_for_sign_off"
+    assert held.json()["hold_source"] == "gateway"
+    signed = client.post(f"/api/claims/{CLAIM}/sign-off", json={"handler_id": HANDLER})
+    assert signed.json()["paid_amount"] == 400
 
 
 def test_events_are_logged_in_order(client: TestClient) -> None:

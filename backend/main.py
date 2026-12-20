@@ -30,7 +30,6 @@ from backend.routes import (
     evaluations,
     harness,
     improvement,
-    knowledge,
     reference,
     usage,
     workflow,
@@ -108,7 +107,6 @@ def create_app(  # noqa: C901, PLR0915
     )
     app.include_router(harness.router)
     app.include_router(breakers.router)
-    app.include_router(knowledge.router)
     app.include_router(claims.router)
     app.include_router(configuration.router)
     app.include_router(reference.router)
@@ -143,8 +141,6 @@ def create_app(  # noqa: C901, PLR0915
             "get_claim",
             "get_policy",
             "get_claim_history",
-            "search_knowledge",
-            "get_knowledge_section",
             "calculate_payout",
             "record_decision",
             "pay_claim",

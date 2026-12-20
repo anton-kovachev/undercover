@@ -10,6 +10,7 @@ from backend.models import (
     ClaimDocument,
     ClaimItem,
     ClaimSource,
+    ClaimSourceRequest,
     ClaimStatus,
     ClaimSummary,
     DecisionRequest,
@@ -65,23 +66,31 @@ class SourceRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
-    def add(
-        self, claim_id: str, source: str, section_id: str, title: str
-    ) -> ClaimSource:
-        """Record one section read for a claim."""
+    def add(self, claim_id: str, request: ClaimSourceRequest) -> ClaimSource:
+        """Record one lookup for a claim, with where its answer came from."""
         created_at = now()
         source_id = self._db.execute(
             "INSERT INTO claim_sources (claim_id, source, section_id, title, "
-            "created_at) VALUES (?, ?, ?, ?, ?)",
-            (claim_id, source, section_id, title, created_at),
+            "created_at, tool, file, system, owner, reviewed) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                claim_id,
+                request.source,
+                request.section_id,
+                request.title,
+                created_at,
+                request.tool,
+                request.file,
+                request.system,
+                request.owner,
+                request.reviewed,
+            ),
         )
         return ClaimSource(
             source_id=source_id,
             claim_id=claim_id,
-            source=source,
-            section_id=section_id,
-            title=title,
             created_at=created_at,
+            **request.model_dump(),
         )
 
     def for_claim(self, claim_id: str) -> list[ClaimSource]:
@@ -254,6 +263,9 @@ class ClaimRepository:
             "claim_timing",
             "harness_activity",
             "harness_todos",
+            "claim_calculations",
+            "memory_tasks",
+            "claim_sources",
         ):
             self._db.execute(
                 f"DELETE FROM {table} WHERE claim_id IN ({placeholders})",  # noqa: S608
@@ -273,18 +285,26 @@ class ClaimRepository:
             "paid_at = NULL, error_reason = NULL, attempt_count = 0, "
             "thread_id = NULL, sign_off_status = NULL, sign_off_note = NULL, "
             "sign_off_requested_at = NULL, dispatch_status = NULL, "
-            "recovery_status = NULL, last_checkpoint_at = NULL "
+            "recovery_status = NULL, last_checkpoint_at = NULL, "
+            "decided_by = NULL, manual_version = NULL, calculation = NULL, "
+            "hold_source = NULL, hold_reason = NULL "
             f"WHERE claim_id IN ({placeholders})",  # noqa: S608
             (ClaimStatus.WAITING, *claim_ids),
         )
 
-    def save_decision(
-        self, claim_id: str, request: DecisionRequest, status: ClaimStatus
+    def save_decision(  # noqa: PLR0913, PLR0917
+        self,
+        claim_id: str,
+        request: DecisionRequest,
+        status: ClaimStatus,
+        calculation: list[dict[str, object]] | None,
+        manual_version: str,
     ) -> None:
-        """Store the agent's decision and the status it leads to."""
+        """Store the decision record and the status it leads to."""
         self._db.execute(
             "UPDATE claims SET decision = ?, payout = ?, reason = ?, "
-            "policy_section = ?, decided_at = ?, status = ? WHERE claim_id = ?",
+            "policy_section = ?, decided_at = ?, status = ?, decided_by = ?, "
+            "manual_version = ?, calculation = ? WHERE claim_id = ?",
             (
                 request.decision,
                 request.payout,
@@ -292,8 +312,48 @@ class ClaimRepository:
                 request.policy_section,
                 now(),
                 status,
+                request.decided_by,
+                manual_version,
+                json.dumps(calculation) if calculation is not None else None,
                 claim_id,
             ),
+        )
+
+    def save_calculation(  # noqa: PLR0913, PLR0917
+        self,
+        claim_id: str,
+        attempt: int,
+        benefit: str,
+        calculation: list[dict[str, object]],
+        payout: float,
+    ) -> None:
+        """Keep the latest payout calculation of this claim's attempt."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO claim_calculations "
+            "(claim_id, attempt, benefit, calculation, payout, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (claim_id, attempt, benefit, json.dumps(calculation), payout, now()),
+        )
+
+    def get_calculation(
+        self, claim_id: str, attempt: int
+    ) -> tuple[list[dict[str, object]], float] | None:
+        """Return the calculation on file for an attempt, with its payout."""
+        row = self._db.fetch_one(
+            "SELECT calculation, payout FROM claim_calculations "
+            "WHERE claim_id = ? AND attempt = ?",
+            (claim_id, attempt),
+        )
+        if row is None:
+            return None
+        return json.loads(row["calculation"]), float(row["payout"])
+
+    def save_hold(self, claim_id: str, source: str, reason: str) -> None:
+        """Hold an approved payment for a handler because a gate refused it."""
+        self._db.execute(
+            "UPDATE claims SET status = ?, hold_source = ?, hold_reason = ?, "
+            "sign_off_requested_at = ? WHERE claim_id = ?",
+            (ClaimStatus.WAITING_FOR_SIGN_OFF, source, reason, now(), claim_id),
         )
 
     def save_sign_off(self, claim_id: str, handler_id: str) -> None:
@@ -311,7 +371,9 @@ class ClaimRepository:
         """Store a rejection and clear the proposal for agent re-review."""
         self._db.execute(
             "UPDATE claims SET decision = NULL, payout = NULL, reason = NULL, "
-            "policy_section = NULL, decided_at = NULL, signed_off_by = ?, "
+            "policy_section = NULL, decided_at = NULL, decided_by = NULL, "
+            "manual_version = NULL, calculation = NULL, hold_source = NULL, "
+            "hold_reason = NULL, signed_off_by = ?, "
             "signed_off_at = ?, sign_off_status = 'rejected', sign_off_note = ?, "
             "dispatch_status = 'pending', status = ? WHERE claim_id = ?",
             (handler_id, now(), note, status, claim_id),
@@ -356,6 +418,9 @@ class ClaimRepository:
 
     def _to_claim(self, row: sqlite3.Row) -> Claim:
         values = dict(row)
+        values["calculation"] = (
+            json.loads(values["calculation"]) if values.get("calculation") else None
+        )
         values["items"] = [ClaimItem(**item) for item in json.loads(values["items"])]
         values["documents"] = [
             ClaimDocument(**document) for document in json.loads(values["documents"])

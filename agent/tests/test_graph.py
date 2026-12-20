@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage
 
 from agent import graph as graph_module
 from agent.api import BackendApi
+from agent.context import Route, ToolRefusal
 from agent.graph import DispatchControlError, run_durable
 
 
@@ -452,3 +453,29 @@ def test_restart_right_after_sign_off_is_resumed_pays_exactly_once(
     assert result == "The claim was approved and paid."
     paid = api.get_claim("CLM-1003")
     assert paid["paid_amount"] == 1250
+
+
+def test_a_gateway_refused_payment_is_held_for_a_handler(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setenv("UNDERCOVER_GATEWAY_URL", "http://gateway.invalid/mcp")
+
+    def refuse(_: Route, claim_id: str, amount: float) -> None:
+        raise ToolRefusal("pay_claim", "Tool Execution Denied: over the limit")
+
+    monkeypatch.setattr(Route, "pay", refuse)
+    api = BackendApi(cast("httpx.Client", client))
+    api.start_claim("CLM-1001")
+    result = run_durable(
+        api,
+        "CLM-1001",
+        "gateway-hold",
+        GraphStub(messages=iter([decision_message("CLM-1001", 350)])),
+    )
+    assert result == "Waiting for handler sign-off."
+    claim = client.get("/api/claims/CLM-1001").json()
+    assert claim["status"] == "waiting_for_sign_off"
+    assert claim["hold_source"] == "gateway"
+    assert claim["paid_amount"] is None
+    assert "gateway_refusal" in [event["kind"] for event in claim["events"]]

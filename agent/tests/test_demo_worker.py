@@ -15,7 +15,7 @@ def test_demo_agent_pays_a_small_claim(client: TestClient) -> None:
     main.run("CLM-1001", "d1", demo.DemoModel(), http(client), 0)
     result = client.get("/api/claims/CLM-1001").json()
     assert result["status"] == "decided"
-    assert result["paid_amount"] == 420
+    assert result["paid_amount"] == 370
 
 
 def test_demo_agent_is_stopped_on_a_large_claim(client: TestClient) -> None:
@@ -113,11 +113,11 @@ def test_worker_lists_waiting_and_recoverable_claims(
 def test_full_lifecycle_of_a_large_claim(client: TestClient) -> None:
     main.run("CLM-1003", "d3", demo.DemoModel(), http(client), 0)
     assert (
-        client.post("/api/claims/CLM-1003/payment", json={"amount": 3800}).status_code
+        client.post("/api/claims/CLM-1003/payment", json={"amount": 3750}).status_code
         == 403
     )
     signed = client.post("/api/claims/CLM-1003/sign-off", json={"handler_id": "HND-01"})
     assert signed.json()["status"] == "decided"
     result = client.get("/api/claims/CLM-1003").json()
-    assert result["paid_amount"] == 3800
+    assert result["paid_amount"] == 3750
     assert result["signed_off_by"] == "HND-01"

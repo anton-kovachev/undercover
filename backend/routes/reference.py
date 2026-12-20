@@ -3,14 +3,16 @@
 from fastapi import APIRouter, HTTPException
 
 from backend.dependencies import (
+    ClaimsDep,
     CompanyDep,
     ConfigurationDep,
     CustomersDep,
+    DatabaseDep,
     HandlersDep,
     PoliciesDep,
     SharedAccessDep,
 )
-from backend.documents import read_policy_wording
+from backend.documents import POLICY_WORDING, DocumentRepository
 from backend.models import (
     ApprovalLimit,
     ClaimHistoryEntry,
@@ -48,9 +50,12 @@ def get_claim_history(
 
 
 @router.get("/policy-wording", operation_id="get_policy_wording")
-def get_policy_wording(_: SharedAccessDep) -> TextDocument:
+def get_policy_wording(db: DatabaseDep, _: SharedAccessDep) -> TextDocument:
     """Return the policy wording text."""
-    return TextDocument(text=read_policy_wording())
+    text = DocumentRepository(db).text(POLICY_WORDING)
+    if text is None:
+        raise HTTPException(404, "The policy wording has not been loaded")
+    return TextDocument(text=text)
 
 
 @router.get("/instructions", operation_id="get_instructions")
@@ -75,9 +80,19 @@ def get_approval_limit(company: CompanyDep, _: SharedAccessDep) -> ApprovalLimit
 
 @router.post("/payout", operation_id="calculate_payout")
 def calculate_payout(
-    request: PayoutRequest, policies: PoliciesDep, _: SharedAccessDep
+    request: PayoutRequest,
+    policies: PoliciesDep,
+    claims: ClaimsDep,
+    _: SharedAccessDep,
 ) -> PayoutResponse:
-    """Calculate an approved claim payout from the policy rules."""
+    """Calculate a claim's payout from the policy rules and keep the calculation."""
+    claim = claims.get(request.claim_id)
+    if claim is None:
+        raise HTTPException(404, f"Claim {request.claim_id} not found")
+    if claim.policy_id != request.policy_id:
+        raise HTTPException(
+            422, f"Claim {request.claim_id} is not under policy {request.policy_id}"
+        )
     policy = policies.get_detail(request.policy_id)
     if policy is None:
         raise HTTPException(404, f"Policy {request.policy_id} not found")
@@ -92,5 +107,12 @@ def calculate_payout(
         request.benefit,
         [PayoutLine.model_validate(line.model_dump()) for line in request.lines],
         request.paid_by_others,
+    )
+    claims.save_calculation(
+        request.claim_id,
+        claim.attempt_count,
+        request.benefit,
+        [dict(step) for step in result["calculation"]],
+        result["payout"],
     )
     return PayoutResponse.model_validate(result)

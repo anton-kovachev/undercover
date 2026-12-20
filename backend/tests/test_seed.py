@@ -2,7 +2,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from backend import payout
 from backend.database import Database
+from backend.documents import CLAIMS_MANUAL, POLICY_WORDING, DocumentRepository
 from backend.main import create_app
 from backend.seed import seed
 from backend.settings import DATA_DIR, Environment, Settings
@@ -75,4 +77,16 @@ def test_seed_stores_evaluation_answer_keys_separately() -> None:
     )
     assert tiny_row is not None
     assert tiny_row["n"] == 5
+    db.close()
+
+
+def test_seeding_loads_the_governed_plans_and_documents() -> None:
+    db = Database(":memory:")
+    seed(db, DATA_DIR)
+    documents = DocumentRepository(db)
+    assert documents.version(CLAIMS_MANUAL) == "2026.2"
+    assert documents.text(POLICY_WORDING) is not None
+    assert "---" not in (documents.text(CLAIMS_MANUAL) or "")[:10]
+    assert set(payout.PLANS) == {"economy", "premium", "first"}
+    assert payout.DEDUCTIBLE_BENEFITS == ["baggage", "emergency_medical"]
     db.close()

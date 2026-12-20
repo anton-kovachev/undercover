@@ -20,6 +20,7 @@ ADD_ONS = "add_ons"
 CUSTOMERS = "customers"
 HANDLERS = "handlers"
 COMPANY = "company"
+PAYOUT_RULES = "payout_rules"
 
 
 class ReferenceStore:

@@ -2,6 +2,8 @@ from collections import Counter
 
 from fastapi.testclient import TestClient
 
+from backend.testing import record_calculation
+
 LIMIT = 1000
 
 
@@ -16,7 +18,10 @@ def test_the_whole_queue_goes_through_the_workflow(client: TestClient) -> None:
             "payout": claim["amount_claimed"] if approved else 0,
             "reason": "Checked against the wording.",
             "policy_section": "Section 1",
+            "decided_by": "UnderCover Agent v1",
         }
+        if approved:
+            record_calculation(client, claim["claim_id"], body["payout"])
         client.post(f"{base}/decision", json=body)
 
     queue = client.get("/api/claims").json()

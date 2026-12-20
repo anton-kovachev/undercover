@@ -121,7 +121,12 @@ def test_queue_coordinator_uses_a_fresh_worker_for_each_claim(
     def worker(api: BackendApi, claim_id: str, _: str, model: BaseChatModel) -> str:
         workers.append(claim_id)
         api.record_decision(
-            claim_id, "decline", 0, "Not covered.", "General exclusions"
+            claim_id,
+            "decline",
+            0,
+            "Not covered.",
+            "General exclusions",
+            "UnderCover Agent v1",
         )
         return "Declined."
 

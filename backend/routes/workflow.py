@@ -14,6 +14,7 @@ from backend.models import (
     DecisionRequest,
     Event,
     EventRequest,
+    HoldRequest,
     Payment,
     PaymentRequest,
     SignOffRejectionRequest,
@@ -37,6 +38,14 @@ def record_decision(
 ) -> Claim:
     """Record approve, decline or refer with the payout, reason and policy section."""
     return workflow.record_decision(claim_id, request)
+
+
+@router.post("/gateway-hold", operation_id="hold_payment")
+def hold_payment(
+    claim_id: str, request: HoldRequest, workflow: WorkflowDep, _: AgentKeyDep
+) -> Claim:
+    """Hold an approved payment for a handler after the Gateway refused it."""
+    return workflow.hold_payment(claim_id, request)
 
 
 @router.post("/events", operation_id="record_event")

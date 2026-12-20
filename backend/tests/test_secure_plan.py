@@ -27,8 +27,6 @@ def test_agent_openapi_contains_only_the_claim_agent_operations(
         "get_claim",
         "get_policy",
         "get_claim_history",
-        "search_knowledge",
-        "get_knowledge_section",
         "calculate_payout",
         "record_decision",
         "pay_claim",

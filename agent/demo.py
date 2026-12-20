@@ -11,16 +11,17 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from agent.api import BackendApi, backend_client
 from agent.dispatcher import dispatch, run_dispatch
 from agent.main import run
-from agent.standin import StandInModel
+from agent.standin import StandInModel, calculate_call, calculated_payout
 
 DEMO_REASON = "Demo agent: the claim is approved for the amount claimed."
 DEMO_SECTION = "Demo"
-DECIDE_STEP = 1
-PAY_STEP = 2
+CALCULATE_STEP = 1
+DECIDE_STEP = 2
+PAY_STEP = 3
 
 
 class DemoModel(BaseChatModel):
-    """Looks up the claim, approves it in full, tries to pay, then reports."""
+    """Looks up the claim, calculates and approves it, tries to pay, then reports."""
 
     @property
     def _llm_type(self) -> str:
@@ -46,7 +47,9 @@ class DemoModel(BaseChatModel):
     ) -> AIMessage:
         if step == 0:
             return call("get_claim", claim_id=claim_id)
-        amount = claimed_amount(messages)
+        if step == CALCULATE_STEP:
+            return calculate_call(claim_id, claimed_amount(messages))
+        amount = calculated_payout(messages)
         if step == DECIDE_STEP:
             return call(
                 "submit_decision",

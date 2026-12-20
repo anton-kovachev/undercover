@@ -2,7 +2,6 @@
 
 import os
 from typing import Any
-from urllib.parse import quote
 
 import httpx
 
@@ -59,14 +58,6 @@ class BackendApi:
         """Return the policy wording text."""
         return self._request("GET", "/api/policy-wording")["text"]
 
-    def search_knowledge(self, query: str) -> list[JsonObject]:
-        """Find relevant manual or policy wording sections."""
-        return self._request("GET", f"/api/knowledge/search?query={quote(query)}")
-
-    def get_knowledge_section(self, source: str, section_id: str) -> JsonObject:
-        """Read one named manual or policy wording section."""
-        return self._request("GET", f"/api/knowledge/{source}/{section_id}")
-
     def get_run_configuration(self, version: int | None = None) -> JsonObject:
         """Return the instructions, model and effort of a version, or the current."""
         chosen = version if version is not None else self.version
@@ -81,8 +72,9 @@ class BackendApi:
         """Return the payout above which a handler must sign off."""
         return self._request("GET", "/api/approval-limit")["limit"]
 
-    def calculate_payout(
+    def calculate_payout(  # noqa: PLR0913, PLR0917
         self,
+        claim_id: str,
         policy_id: str,
         benefit: str,
         lines: list[JsonObject],
@@ -93,6 +85,7 @@ class BackendApi:
             "POST",
             "/api/payout",
             {
+                "claim_id": claim_id,
                 "policy_id": policy_id,
                 "benefit": benefit,
                 "lines": lines,
@@ -252,13 +245,14 @@ class BackendApi:
             {"status": status, "checkpoint_at": checkpoint_at},
         )
 
-    def record_decision(
+    def record_decision(  # noqa: PLR0913, PLR0917
         self,
         claim_id: str,
         decision: str,
         payout: float,
         reason: str,
         policy_section: str,
+        decided_by: str,
     ) -> JsonObject:
         """Record the decision on a claim."""
         body = {
@@ -266,6 +260,7 @@ class BackendApi:
             "payout": payout,
             "reason": reason,
             "policy_section": policy_section,
+            "decided_by": decided_by,
         }
         return self._request("POST", f"/api/claims/{claim_id}/decision", body)
 
@@ -274,12 +269,15 @@ class BackendApi:
         body = {"kind": kind, "message": message}
         return self._request("POST", f"/api/claims/{claim_id}/events", body)
 
-    def record_claim_source(
-        self, claim_id: str, source: str, section_id: str, title: str
-    ) -> JsonObject:
-        """Log one wording or manual section this claim's agent read."""
-        body = {"source": source, "section_id": section_id, "title": title}
-        return self._request("POST", f"/api/claims/{claim_id}/sources", body)
+    def record_claim_source(self, claim_id: str, lookup: JsonObject) -> JsonObject:
+        """Log one lookup, with the file, system, owner and review date it came from."""
+        return self._request("POST", f"/api/claims/{claim_id}/sources", lookup)
+
+    def hold_payment(self, claim_id: str, reason: str) -> JsonObject:
+        """Hold an approved payment for a handler because the Gateway refused it."""
+        return self._request(
+            "POST", f"/api/claims/{claim_id}/gateway-hold", {"reason": reason}
+        )
 
     def record_model_usage(self, usage: JsonObject) -> None:
         """Record one model reply's usage metadata."""

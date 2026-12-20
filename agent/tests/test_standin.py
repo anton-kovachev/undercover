@@ -59,7 +59,7 @@ def test_an_over_limit_claim_waits_then_pays_once_approved(
     assert resumed == {"result": "The claim was approved and paid."}
     claim = durable_client.get(f"/api/claims/{CLAIM}").json()
     assert claim["status"] == "decided"
-    assert claim["paid_amount"] == 1500
+    assert claim["paid_amount"] == 1450
 
 
 def test_a_rejected_sign_off_goes_back_to_waiting_rather_than_paying(

@@ -1,12 +1,24 @@
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.database import Database
 from backend.main import create_app
+from backend.payout import load_plan_rules
 from backend.settings import Environment, Settings
+
+
+@pytest.fixture(scope="session", autouse=True)
+def payout_rules() -> None:
+    """Load the payout rules from the governed plans, as seeding does."""
+    plans = yaml.safe_load(
+        (Path(__file__).parent / "context" / "plans.yaml").read_text()
+    )
+    load_plan_rules(plans["plans"], plans["add_ons"], plans["deductible_applies_to"])
 
 
 @pytest.fixture

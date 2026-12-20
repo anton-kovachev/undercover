@@ -16,6 +16,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
+from agent.context import Route, ToolRefusal
 from agent.middleware import MAX_REASONING_CHARACTERS, clip, reasoning
 from agent.screening import (
     record_screening_usage,
@@ -58,6 +59,7 @@ class ClaimState(TypedDict):
     rejection_note: NotRequired[str | None]
     final_reply: NotRequired[str]
     screened: NotRequired[bool]
+    held: NotRequired[bool]
 
 
 def _checkpointer() -> Any:
@@ -109,7 +111,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     screening_llm: BaseChatModel | None = None,
 ) -> Any:
     """Build a durable claim graph for one backend client."""
-    tools = build_durable_tools(api, claim_id)
+    route = Route()
+    tools = build_durable_tools(api, claim_id, route)
     model_with_tools = llm.bind_tools(tools)
 
     def screen(state: ClaimState) -> dict[str, object]:
@@ -153,6 +156,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
                 0,
                 reason,
                 "Security screening",
+                "the security check",
             )
             return {
                 "screened": True,
@@ -279,14 +283,30 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         """Resume payment or send handler feedback back to the model."""
         return "done" if state.get("approved_by") else "agent"
 
-    def pay(state: ClaimState) -> dict[str, str]:
+    def pay(state: ClaimState) -> dict[str, object]:
         """Pay the approved claim through the backend idempotency boundary."""
         if control is not None:
             control()
         claim = api.get_claim(state["claim_id"])
-        if claim["decision"] == "approve" and claim["payout"] is not None:
-            api.pay_claim(state["claim_id"], float(claim["payout"]))
+        if claim["decision"] != "approve" or claim["payout"] is None:
+            return {"final_reply": "The claim was approved and paid."}
+        amount = float(claim["payout"])
+        if not route.gateway:
+            api.pay_claim(state["claim_id"], amount)
+            return {"final_reply": "The claim was approved and paid."}
+        try:
+            route.pay(state["claim_id"], amount)
+        except ToolRefusal as refusal:
+            _record_activity(
+                api, state["claim_id"], run_id, "gateway_refusal", clip(refusal.message)
+            )
+            api.hold_payment(state["claim_id"], clip(refusal.message))
+            return {"held": True}
         return {"final_reply": "The claim was approved and paid."}
+
+    def after_pay(state: ClaimState) -> Literal["approval", "done"]:
+        """Send a Gateway-refused payment to a handler for sign-off."""
+        return "approval" if state.get("held") else "done"
 
     def done(state: ClaimState) -> dict[str, str]:
         """Return the model's final response."""
@@ -350,7 +370,9 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         after_approval,
         {"done": "done", "agent": "agent"},
     )
-    builder.add_edge("pay", END)
+    builder.add_conditional_edges(
+        "pay", after_pay, {"approval": "approval", "done": END}
+    )
     builder.add_edge("done", END)
     return builder.compile(checkpointer=_checkpointer())
 

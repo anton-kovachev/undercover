@@ -67,6 +67,9 @@ qdrant_data/
 # Claims desks made by the Week 1 Day 5 labs
 labs/*_desk/
 
+# Local community contribution tracking
+/community_contributions/anton_kovachev/LAB_ASSIGNMENT_STATUS.md
+
 # Claude Code's local settings
 .claude/settings.local.json
 
@@ -78,3 +81,4 @@ labs/*_desk/
 *.swp
 .DS_Store
 Thumbs.db
+qdrant_data/

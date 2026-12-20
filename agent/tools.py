@@ -9,7 +9,9 @@ from typing import Any, Literal
 from langchain_core.tools import BaseTool, tool
 
 from agent.api import BackendApi
+from agent.context import Lookup, Route
 
+AGENT_MAKER = "UnderCover Agent"
 BINARY_OPERATORS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -205,23 +207,91 @@ def evaluate(node: ast.expr) -> float:
     raise ValueError("only numbers with + - * / and brackets are allowed")
 
 
-def _record_source_read(
-    api: BackendApi,
-    claim_id: str | None,
-    source: str,
-    section_id: str,
-    section: dict[str, Any],
+def _record_lookup(
+    api: BackendApi, claim_id: str | None, lookup: Lookup, subject: str
 ) -> None:
-    """Record that an agent read a named section, ignoring recording failures."""
+    """Record what a context answer was and where it came from, ignoring failures."""
     if claim_id is None:
         return
-    title = str(section.get("title", section_id))
     with contextlib.suppress(Exception):
-        api.record_claim_source(claim_id, source, section_id, title)
+        api.record_claim_source(
+            claim_id,
+            {
+                "source": lookup.file or lookup.tool,
+                "section_id": subject or lookup.tool,
+                "title": f"{lookup.tool}: {subject}"[:200],
+                "tool": lookup.tool,
+                "file": lookup.file,
+                "system": lookup.system,
+                "owner": lookup.owner,
+                "reviewed": lookup.reviewed,
+            },
+        )
 
 
-def build_read_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:
-    """Tools that read claims, policies and the wording."""
+def build_context_tools(
+    api: BackendApi, claim_id: str | None = None, route: Route | None = None
+) -> list[BaseTool]:
+    """The seven read-only tools over the context layer."""
+    route = route or Route()
+
+    def ask(tool: str, subject: str, **arguments: str) -> str:
+        lookup = route.lookup(tool, arguments)
+        _record_lookup(api, claim_id, lookup, subject)
+        return lookup.text
+
+    @tool
+    def lookup_term(term: str) -> str:
+        """Define a term used in claims, such as deductible or sign-off."""
+        return ask("lookup_term", term, term=term)
+
+    @tool
+    def describe_fields(record: str) -> str:
+        """Describe the fields of a record, such as claim, policy or payment."""
+        return ask("describe_fields", record, record=record)
+
+    @tool
+    def get_plan(plan: str) -> str:
+        """Get one plan's limits, deductible and add-ons."""
+        return ask("get_plan", plan, plan=plan)
+
+    @tool
+    def get_claim_rules(rule: str) -> str:
+        """Get a claims rule, such as the sign-off limit or the deductible rule."""
+        return ask("get_claim_rules", rule, rule=rule)
+
+    @tool
+    def search_reference_data(query: str) -> str:
+        """Search the plans, add-ons, terms and rules."""
+        return ask("search_reference_data", query, query=query)
+
+    @tool
+    def search_documents(query: str) -> str:
+        """Find relevant policy wording or claims-manual sections."""
+        return ask("search_documents", query, query=query)
+
+    @tool
+    def read_section(source: str, section: str) -> str:
+        """Read one numbered section of policy_wording or claims_manual."""
+        return ask(
+            "read_section", f"{source} {section}", source=source, section=section
+        )
+
+    return [
+        lookup_term,
+        describe_fields,
+        get_plan,
+        get_claim_rules,
+        search_reference_data,
+        search_documents,
+        read_section,
+    ]
+
+
+def build_read_tools(
+    api: BackendApi, claim_id: str | None = None, route: Route | None = None
+) -> list[BaseTool]:
+    """Tools that read claims, policies and the context layer."""
 
     @tool
     def get_claim(claim_id: str) -> dict[str, Any]:
@@ -241,18 +311,6 @@ def build_read_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseT
         return api.get_claim_history(str(claim["customer_id"]))
 
     @tool
-    def search_knowledge(query: str) -> list[dict[str, Any]]:
-        """Find relevant policy wording or claims-manual sections."""
-        return api.search_knowledge(query)
-
-    @tool
-    def get_knowledge_section(source: str, section_id: str) -> dict[str, Any]:
-        """Read one named policy wording or claims-manual section."""
-        section = api.get_knowledge_section(source, section_id)
-        _record_source_read(api, claim_id, source, section_id, section)
-        return section
-
-    @tool
     def calculate(expression: str) -> str:
         """Calculate an arithmetic expression such as 1200 - 250."""
         try:
@@ -270,6 +328,7 @@ def build_read_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseT
         """Calculate a payout using claim items and UnderCover's payout rules."""
         claim = api.get_claim(claim_id)
         return api.calculate_payout(
+            claim_id,
             str(claim["policy_id"]),
             payout_benefit(benefit, str(claim["claim_type"])),
             payout_lines(lines, claim.get("items", [])),
@@ -280,8 +339,7 @@ def build_read_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseT
         get_claim,
         get_policy,
         get_claim_history,
-        search_knowledge,
-        get_knowledge_section,
+        *build_context_tools(api, claim_id, route),
         calculate,
         calculate_payout,
     ]
@@ -299,7 +357,9 @@ def build_action_tools(api: BackendApi) -> list[BaseTool]:
         policy_section: str,
     ) -> str:
         """Record the decision with the payout, a reason and the policy section."""
-        claim = api.record_decision(claim_id, decision, payout, reason, policy_section)
+        claim = api.record_decision(
+            claim_id, decision, payout, reason, policy_section, AGENT_MAKER
+        )
         return f"Decision recorded. The claim is now {claim['status']}."
 
     @tool
@@ -311,7 +371,9 @@ def build_action_tools(api: BackendApi) -> list[BaseTool]:
     return [submit_decision, pay_claim]
 
 
-def build_durable_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:
+def build_durable_tools(
+    api: BackendApi, claim_id: str | None = None, route: Route | None = None
+) -> list[BaseTool]:
     """Build claim tools without exposing direct payment to the model."""
 
     @tool
@@ -323,10 +385,12 @@ def build_durable_tools(api: BackendApi, claim_id: str | None = None) -> list[Ba
         policy_section: str,
     ) -> str:
         """Record the decision with the payout, reason and policy section."""
-        claim = api.record_decision(claim_id, decision, payout, reason, policy_section)
+        claim = api.record_decision(
+            claim_id, decision, payout, reason, policy_section, AGENT_MAKER
+        )
         return f"Decision recorded. The claim is now {claim['status']}."
 
-    return [*build_read_tools(api, claim_id), submit_decision]
+    return [*build_read_tools(api, claim_id, route), submit_decision]
 
 
 def build_tools(api: BackendApi, claim_id: str | None = None) -> list[BaseTool]:

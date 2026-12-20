@@ -128,7 +128,12 @@ def refer_undecided(api: BackendApi, claim_id: str) -> None:
     claim: dict[str, Any] = api.get_claim(claim_id)
     if claim["decision"] is None:
         api.record_decision(
-            claim_id, "refer", 0, NO_DECISION_REASON, NO_DECISION_SECTION
+            claim_id,
+            "refer",
+            0,
+            NO_DECISION_REASON,
+            NO_DECISION_SECTION,
+            "UnderCover Agent",
         )
 
 

@@ -177,7 +177,9 @@ def test_guardrail_blocks_a_payout_over_the_limit(client: TestClient) -> None:
 def test_backend_refuses_even_without_the_guardrail(client: TestClient) -> None:
     api = BackendApi(http(client))
     api.start_claim("CLM-1003")
-    api.record_decision("CLM-1003", "approve", 3800, "Covered", "Section 1")
+    api.record_decision(
+        "CLM-1003", "approve", 3800, "Covered", "Section 1", "UnderCover Agent"
+    )
     with pytest.raises(BackendError) as refused:
         api.pay_claim("CLM-1003", 3800)
     assert refused.value.status_code == 403
@@ -241,7 +243,7 @@ def test_tools_are_retried_on_network_errors(client: TestClient) -> None:
     failures = {"left": 1}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/1-your-plan") and failures["left"]:
+        if request.url.path.startswith("/api/policies/") and failures["left"]:
             failures["left"] -= 1
             raise httpx.ConnectError("flaky")
         real = client.request(
@@ -256,7 +258,7 @@ def test_tools_are_retried_on_network_errors(client: TestClient) -> None:
         transport=httpx.MockTransport(handler), base_url="http://testserver"
     )
     llm = stub(
-        call("get_knowledge_section", source="wording", section_id="1-your-plan"),
+        call("get_policy", claim_id="CLM-1008"),
         AIMessage(content="Read it."),
     )
     assert main.run("CLM-1008", "t7", llm, flaky, 0) == "Read it."

@@ -98,14 +98,17 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 
 ### The agent
 
-- **Tools** (`agent/tools.py`): read tools, the backend payout calculation, `submit_decision` and the legacy `pay_claim`. The durable graph does not expose direct payment to the model.
+- **Tools** (`agent/tools.py`): claim read tools, the backend payout calculation, `submit_decision`, the legacy `pay_claim` and seven read-only context tools (`lookup_term`, `describe_fields`, `get_plan`, `get_claim_rules`, `search_reference_data`, `search_documents`, `read_section`). The durable graph does not expose direct payment to the model.
+- **Context layer** (`context/`, port 8006, `npm run dev:context`): an MCP server over the governed files (glossary, data dictionary, plans, claim rules, reference data, policy wording, claims manual). Every answer starts with a `Source:` line naming file, system, owner and review date, and each lookup is recorded on the claim. It also runs on Lambda (`context.server.handler`). The backend seeds plans, rules and both documents from `context/` into its own tables and no longer serves `/api/knowledge/*`.
+- **Decision record**: an approval must match a payout calculated for the claim's current attempt (`POST /api/payout` now takes `claim_id`), and every decision needs a reason, policy section and `decided_by`; otherwise the backend returns a 422 citing claims manual section 14. The claim stores the calculation, maker and manual version.
+- **Gateway** (`agent/context.py`): with `UNDERCOVER_GATEWAY_URL` set, context lookups and payment go through the AgentCore Gateway with SigV4. A policy refusal is logged as a `gateway_refusal` event and the payment is held for sign-off (`POST /api/claims/{id}/gateway-hold`). Without it the agent calls the context server directly (`UNDERCOVER_CONTEXT`, default `http://127.0.0.1:8006/mcp`). Not yet verified against a live Gateway.
 - **Middleware** (`agent/middleware.py`): step logging, retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
 - **Durable graph** (`agent/graph.py`): synchronous checkpoints, an approval interrupt, rejection feedback, a separate idempotent payment node and a 30-call limit.
 - **Tracing** (`agent/tracing.py`): optional Langfuse tracing for a claim thread, including resumed work.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
 - **Models**: claim runs dispatched through the agent service use the current configuration version's model (`openai/gpt-6-luna` and low reasoning effort by default, changeable through `/configuration` and the improver). The standalone CLI queue (`uv run -m agent.worker`) and the improver's own calls use `agent/main.py`'s `DEFAULT_MODEL`, `deepseek/deepseek-v4.1-flash` at low reasoning effort. Either path, setting `MODEL_NAME` overrides the model entirely, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
-- **Demo mode**: `agent/demo.py` is a scripted model that approves each claim for the amount claimed and then tries to pay. It needs no API key and is what the end-to-end tests use.
+- **Demo mode**: `agent/demo.py` is a scripted model that calculates each claim as one expense, approves it for the calculated payout and then tries to pay. It needs no API key and is what the end-to-end tests use.
 
 ### The dashboard
 

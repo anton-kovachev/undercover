@@ -1,8 +1,10 @@
 def test_payout_operation_returns_calculation(client) -> None:
     policy = client.get("/api/policies/POL-2001").json()
+    client.post("/api/claims/CLM-1001/start")
     response = client.post(
         "/api/payout",
         json={
+            "claim_id": "CLM-1001",
             "policy_id": policy["policy_id"],
             "benefit": "baggage",
             "lines": [
@@ -22,10 +24,11 @@ def test_payout_operation_returns_calculation(client) -> None:
     assert response.json()["payout"] > 0
 
 
-def test_payout_operation_rejects_unknown_policy(client) -> None:
+def test_payout_operation_rejects_unknown_claim(client) -> None:
     response = client.post(
         "/api/payout",
         json={
+            "claim_id": "CLM-9999",
             "policy_id": "POL-9999",
             "benefit": "baggage",
             "lines": [],

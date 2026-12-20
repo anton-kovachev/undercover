@@ -49,6 +49,26 @@ def call(name: str, **args: Any) -> AIMessage:  # noqa: ANN401
     return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])
 
 
+def calculate_call(claim_id: str, amount: float) -> AIMessage:
+    """Calculate the claim as one expense line, as a real decision requires."""
+    line = {"description": "Amount claimed", "amount": amount, "kind": "expense"}
+    return call(
+        "calculate_payout",
+        claim_id=claim_id,
+        benefit="emergency_medical",
+        lines=[line],
+        paid_by_others=0,
+    )
+
+
+def calculated_payout(messages: list[BaseMessage]) -> float:
+    """Read the payout from the latest calculate_payout result."""
+    for message in reversed(messages):
+        if isinstance(message, ToolMessage) and message.name == "calculate_payout":
+            return float(json.loads(str(message.content))["payout"])
+    raise ValueError("the payout was not calculated")
+
+
 def claimed_amount(messages: list[BaseMessage]) -> float:
     """Read the amount claimed from the get_claim result."""
     for message in messages:
@@ -87,16 +107,20 @@ class StandInModel(BaseChatModel):
                 str(messages[-1].content).removeprefix("Decide claim ").rstrip(".")
             )
             reply = call("get_claim", claim_id=claim_id)
+        elif "calculate_payout" not in tool_names:
+            claim_id = (
+                str(messages[-1].content).removeprefix("Decide claim ").rstrip(".")
+            )
+            reply = calculate_call(claim_id, claimed_amount(messages))
         elif submit_count == 0 or (has_feedback and submit_count == 1):
             claim_id = (
                 str(messages[-1].content).removeprefix("Decide claim ").rstrip(".")
             )
-            amount = claimed_amount(messages)
             reply = call(
                 "submit_decision",
                 claim_id=claim_id,
                 decision="approve",
-                payout=amount,
+                payout=calculated_payout(messages),
                 reason=STAND_IN_REASON,
                 policy_section=STAND_IN_SECTION,
             )
@@ -104,8 +128,9 @@ class StandInModel(BaseChatModel):
             claim_id = (
                 str(messages[-1].content).removeprefix("Decide claim ").rstrip(".")
             )
-            amount = claimed_amount(messages)
-            reply = call("pay_claim", claim_id=claim_id, amount=amount)
+            reply = call(
+                "pay_claim", claim_id=claim_id, amount=calculated_payout(messages)
+            )
         else:
             reply = AIMessage(content="Decision recorded by the stand-in agent.")
         return ChatResult(generations=[ChatGeneration(message=reply)])

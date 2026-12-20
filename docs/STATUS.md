@@ -1,5 +1,22 @@
 # Status
 
+## Context plan (in progress)
+
+Done and tested offline: the context MCP server, documents/plans seeded into the
+database, the section-14 decision record (calculation match, maker, manual
+version), the Gateway hold route, and the agent's context tools, Gateway route
+and refusal handling (stand-in tested). Not done: memory (Phase 4: `search_memory`,
+save node, reconcile command, notebook updates), dashboard panels (Phase 5),
+`npm run seed`, and any live Gateway/AWS/SageMaker check.
+
+## Week 3 S3 memory replacement
+
+The S3 memory replacement is in progress, not deployed. A standalone lab
+prototype and offline tests exist, and the Day 3-5 product briefs describe
+the intended S3-based memory. The notebooks still use AgentCore Memory; the
+Day 3 context build and the later Runtime and Copilot builds are not present
+to integrate with. See `docs/MEMORY_S3.md` for limitations and remaining work.
+
 ## Secure plan
 
 The four security phases in `docs/PLAN_SECURE.md` are implemented: API-key

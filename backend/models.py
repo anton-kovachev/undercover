@@ -21,6 +21,13 @@ Money = Annotated[
 ]
 
 
+class PayoutStepResponse(BaseModel):
+    """One line in a payout calculation response."""
+
+    step: str
+    amount: float
+
+
 class ClaimStatus(StrEnum):
     """Where a claim stands."""
 
@@ -126,6 +133,11 @@ class ClaimSource(BaseModel):
     section_id: str
     title: str
     created_at: str
+    tool: str = ""
+    file: str = ""
+    system: str = ""
+    owner: str = ""
+    reviewed: str = ""
 
 
 class ClaimSummary(BaseModel):
@@ -171,6 +183,11 @@ class Claim(ClaimSummary):
     recovery_status: str | None = None
     last_checkpoint_at: str | None = None
     evaluation_copy: bool = False
+    calculation: list[PayoutStepResponse] | None = None
+    decided_by: str | None = None
+    manual_version: str | None = None
+    hold_source: str | None = None
+    hold_reason: str | None = None
 
 
 class Plan(BaseModel):
@@ -500,6 +517,7 @@ class ApprovalLimit(BaseModel):
 class PayoutRequest(BaseModel):
     """Inputs for the policy payout calculation."""
 
+    claim_id: str = Field(min_length=1)
     policy_id: str = Field(min_length=1)
     benefit: Literal[
         "trip_cancellation",
@@ -530,13 +548,6 @@ class PayoutLineRequest(BaseModel):
     ]
     nights: int = Field(default=0, ge=0)
     hours: float = Field(default=0, ge=0, allow_inf_nan=False)
-
-
-class PayoutStepResponse(BaseModel):
-    """One line in a payout calculation response."""
-
-    step: str
-    amount: float
 
 
 class PayoutResponse(BaseModel):
@@ -590,8 +601,9 @@ class DecisionRequest(BaseModel):
 
     decision: DecisionType
     payout: Money
-    reason: str = Field(min_length=1)
-    policy_section: str = Field(min_length=1)
+    reason: str
+    policy_section: str
+    decided_by: str
 
 
 class EventRequest(BaseModel):
@@ -607,6 +619,17 @@ class ClaimSourceRequest(BaseModel):
     source: str = Field(min_length=1)
     section_id: str = Field(min_length=1)
     title: str = Field(min_length=1)
+    tool: str
+    file: str
+    system: str
+    owner: str
+    reviewed: str
+
+
+class HoldRequest(BaseModel):
+    """Why the Gateway refused a payment the claim's own rules allow."""
+
+    reason: str = Field(min_length=1)
 
 
 class SignOffRequest(BaseModel):

@@ -14,7 +14,39 @@ from backend.pg_pool import CONNECTION_SETTINGS, get_pool
 
 Record = dict[str, Any]
 
-SCHEMA = """
+CONTEXT_TABLES = """
+CREATE TABLE IF NOT EXISTS documents (
+    source TEXT PRIMARY KEY,
+    file TEXT NOT NULL,
+    version TEXT NOT NULL,
+    system TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    reviewed TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_calculations (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    attempt INTEGER NOT NULL,
+    benefit TEXT NOT NULL,
+    calculation TEXT NOT NULL,
+    payout DOUBLE PRECISION NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_tasks (
+    task_id TEXT PRIMARY KEY,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    customer_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS claims (
     claim_id TEXT PRIMARY KEY,
     policy_id TEXT NOT NULL,
@@ -280,8 +312,11 @@ CREATE TABLE IF NOT EXISTS improvement_proposals (
 CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
 CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """
+    + CONTEXT_TABLES
+)
 
-POSTGRES_SCHEMA = """
+POSTGRES_SCHEMA = (
+    """
 CREATE SCHEMA IF NOT EXISTS undercover;
 SET search_path TO undercover;
 CREATE TABLE IF NOT EXISTS claims (
@@ -555,6 +590,16 @@ ALTER TABLE claims ADD COLUMN IF NOT EXISTS sign_off_requested_at TEXT;
 ALTER TABLE claims ADD COLUMN IF NOT EXISTS dispatch_status TEXT;
 ALTER TABLE claims ADD COLUMN IF NOT EXISTS recovery_status TEXT;
 ALTER TABLE claims ADD COLUMN IF NOT EXISTS last_checkpoint_at TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS decided_by TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS manual_version TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS calculation TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS hold_source TEXT;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS hold_reason TEXT;
+ALTER TABLE claim_sources ADD COLUMN IF NOT EXISTS tool TEXT NOT NULL DEFAULT '';
+ALTER TABLE claim_sources ADD COLUMN IF NOT EXISTS file TEXT NOT NULL DEFAULT '';
+ALTER TABLE claim_sources ADD COLUMN IF NOT EXISTS system TEXT NOT NULL DEFAULT '';
+ALTER TABLE claim_sources ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE claim_sources ADD COLUMN IF NOT EXISTS reviewed TEXT NOT NULL DEFAULT '';
 ALTER TABLE evaluation_sets ADD COLUMN IF NOT EXISTS source_claim TEXT;
 ALTER TABLE evaluation_sets ADD COLUMN IF NOT EXISTS
     handler_reference TEXT NOT NULL DEFAULT '';
@@ -585,6 +630,8 @@ ALTER TABLE improvement_rounds ADD COLUMN IF NOT EXISTS error_reason TEXT;
 CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
 CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """
+    + CONTEXT_TABLES
+)
 
 
 class Database:
@@ -647,11 +694,26 @@ class Database:
             "dispatch_status": "TEXT",
             "recovery_status": "TEXT",
             "last_checkpoint_at": "TEXT",
+            "decided_by": "TEXT",
+            "manual_version": "TEXT",
+            "calculation": "TEXT",
+            "hold_source": "TEXT",
+            "hold_reason": "TEXT",
         }
         for name, definition in additions.items():
             if name not in columns:
                 self._connection.execute(
                     f"ALTER TABLE claims ADD COLUMN {name} {definition}"  # noqa: S608
+                )
+        source_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(claim_sources)")
+        }
+        for name in ("tool", "file", "system", "owner", "reviewed"):
+            if name not in source_columns:
+                self._connection.execute(
+                    f"ALTER TABLE claim_sources ADD COLUMN {name} "  # noqa: S608
+                    "TEXT NOT NULL DEFAULT ''"
                 )
         round_columns = {
             str(row["name"])

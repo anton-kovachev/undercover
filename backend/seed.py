@@ -4,15 +4,20 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.configuration import ConfigurationRepository, load_models, load_settings
 from backend.database import Database, Record
+from backend.documents import DocumentRepository
 from backend.evaluations import EvaluationRepository
+from backend.payout import load_plan_rules
 from backend.reference import (
     ADD_ONS,
     COMPANY,
     CUSTOMERS,
     HANDLERS,
+    PAYOUT_RULES,
     PLANS,
     POLICIES,
     ReferenceStore,
@@ -29,6 +34,31 @@ def _read(data_dir: Path, name: str) -> Any:
     return json.loads((data_dir / name).read_text(encoding="utf-8"))
 
 
+def _load_context(db: Database, store: ReferenceStore, context_dir: Path) -> None:
+    """Load the plans and the two documents from the governed files."""
+    plans = yaml.safe_load((context_dir / "plans.yaml").read_text(encoding="utf-8"))
+    for plan in plans["plans"]:
+        store.save(PLANS, plan["plan"], plan)
+    for add_on in plans["add_ons"]:
+        store.save(ADD_ONS, add_on["add_on"], add_on)
+    store.save(
+        PAYOUT_RULES,
+        PAYOUT_RULES,
+        {"deductible_applies_to": plans["deductible_applies_to"]},
+    )
+    DocumentRepository(db).load(context_dir)
+
+
+def load_plan_rules_from_store(store: ReferenceStore) -> None:
+    """Point the payout rules at the plans the store holds."""
+    rules = store.get_raw(PAYOUT_RULES, PAYOUT_RULES) or {}
+    load_plan_rules(
+        store.all_raw(PLANS),
+        store.all_raw(ADD_ONS),
+        list(rules.get("deductible_applies_to", [])),
+    )
+
+
 def seed(db: Database, data_dir: Path) -> None:
     """Load the claims queue and reference records; safe to run on every start."""
     store = ReferenceStore(db)
@@ -36,11 +66,10 @@ def seed(db: Database, data_dir: Path) -> None:
         records: list[Record] = _read(data_dir, file_name)
         for record in records:
             store.save(kind, record[id_field], record)
-    plans: dict[str, list[Record]] = _read(data_dir, "plans.json")
-    for plan in plans["plans"]:
-        store.save(PLANS, plan["plan"], plan)
-    for add_on in plans["add_ons"]:
-        store.save(ADD_ONS, add_on["add_on"], add_on)
+    context_dir = data_dir.parent / "context"
+    if context_dir.is_dir():
+        _load_context(db, store, context_dir)
+    load_plan_rules_from_store(store)
     store.save(COMPANY, COMPANY, _read(data_dir, "company.json"))
     ConfigurationRepository(db).seed(
         (data_dir.parent / "backend" / "instructions.md").read_text(encoding="utf-8"),

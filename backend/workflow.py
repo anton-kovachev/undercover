@@ -2,6 +2,7 @@
 
 from backend.claims import ClaimRepository, EventRepository, now
 from backend.database import Database
+from backend.documents import CLAIMS_MANUAL, DocumentRepository
 from backend.models import (
     Claim,
     ClaimErrorRequest,
@@ -12,6 +13,7 @@ from backend.models import (
     DecisionType,
     Event,
     EventRequest,
+    HoldRequest,
     Payment,
     PaymentRequest,
     RecoveryRequest,
@@ -77,7 +79,8 @@ class ClaimWorkflow:
         return self._load(claim_id)
 
     def record_decision(self, claim_id: str, request: DecisionRequest) -> Claim:
-        """Store the agent's decision and set the status it leads to."""
+        """Store the decision record and set the status it leads to."""
+        self._check_record(request)
         with self._db.transaction():
             claim = self._load(claim_id)
             if claim.decision is not None:
@@ -93,7 +96,36 @@ class ClaimWorkflow:
                 )
             self._require_status(claim, ClaimStatus.IN_PROGRESS, "decide")
             self._validate_payout(claim, request)
-            self._claims.save_decision(claim_id, request, self._status_for(request))
+            calculation = self._matching_calculation(claim, request)
+            self._claims.save_decision(
+                claim_id,
+                request,
+                self._status_for(request),
+                calculation,
+                DocumentRepository(self._db).version(CLAIMS_MANUAL) or "unknown",
+            )
+        return self._load(claim_id)
+
+    def hold_payment(self, claim_id: str, request: HoldRequest) -> Claim:
+        """Hold an approved, unpaid claim for a handler after the Gateway refused."""
+        if self._is_evaluation_copy(claim_id):
+            raise WorkflowError(CONFLICT, "Evaluation claims cannot be paid")
+        with self._db.transaction():
+            claim = self._load(claim_id)
+            if claim.status is ClaimStatus.WAITING_FOR_SIGN_OFF:
+                return claim
+            if (
+                claim.decision is not DecisionType.APPROVE
+                or claim.paid_amount is not None
+                or claim.status not in (ClaimStatus.IN_PROGRESS, ClaimStatus.DECIDED)
+            ):
+                raise WorkflowError(
+                    CONFLICT, "Only an approved, unpaid claim can be held"
+                )
+            self._claims.save_hold(claim_id, "gateway", request.reason)
+        self._events.add(
+            claim_id, "gateway_hold", f"Held for sign-off: {request.reason}"
+        )
         return self._load(claim_id)
 
     def record_event(self, claim_id: str, request: EventRequest) -> Event:
@@ -104,9 +136,7 @@ class ClaimWorkflow:
     def record_source(self, claim_id: str, request: ClaimSourceRequest) -> ClaimSource:
         """Log a wording or manual section a claim's agent read."""
         self._load(claim_id)
-        return self._sources.add(
-            claim_id, request.source, request.section_id, request.title
-        )
+        return self._sources.add(claim_id, request)
 
     def mark_error(self, claim_id: str, request: ClaimErrorRequest) -> Claim:
         """Store an inference-provider failure for an in-progress claim."""
@@ -302,18 +332,62 @@ class ClaimWorkflow:
             return ClaimStatus.WAITING_FOR_SIGN_OFF
         return ClaimStatus.DECIDED
 
-    def _validate_payout(self, claim: Claim, request: DecisionRequest) -> None:
-        if request.decision is DecisionType.APPROVE:
-            if request.payout <= 0:
-                raise WorkflowError(UNPROCESSABLE, "An approval needs a payout")
-            if request.payout > claim.amount_claimed:
-                claimed = claim.amount_claimed
+    def _check_record(self, request: DecisionRequest) -> None:
+        """Refuse an incomplete decision record, naming claims manual section 14."""
+        for value, name in (
+            (request.reason, "a reason"),
+            (request.policy_section, "the policy section relied on"),
+            (request.decided_by, "who made the decision"),
+        ):
+            if not value.strip():
                 raise WorkflowError(
                     UNPROCESSABLE,
-                    f"The payout cannot exceed the ${claimed:,.2f} claimed",
+                    f"Claims manual section 14: a decision record needs {name}",
+                )
+        if request.decision is DecisionType.APPROVE:
+            if request.payout <= 0:
+                raise WorkflowError(
+                    UNPROCESSABLE,
+                    "Claims manual section 14: an approval needs a payout above zero",
                 )
         elif request.payout != 0:
-            raise WorkflowError(UNPROCESSABLE, "Only an approval can have a payout")
+            raise WorkflowError(
+                UNPROCESSABLE,
+                "Claims manual section 14: a decline or a referral has a payout of "
+                "zero",
+            )
+
+    def _matching_calculation(
+        self, claim: Claim, request: DecisionRequest
+    ) -> list[dict[str, object]] | None:
+        """Return the calculation an approval must carry, or none otherwise."""
+        if request.decision is not DecisionType.APPROVE:
+            return None
+        saved = self._claims.get_calculation(claim.claim_id, claim.attempt_count)
+        if saved is None:
+            raise WorkflowError(
+                UNPROCESSABLE,
+                "Claims manual section 14: an approval carries the payout "
+                "calculation, so calculate the payout first",
+            )
+        calculation, payout = saved
+        if _cents(payout) != _cents(request.payout):
+            raise WorkflowError(
+                UNPROCESSABLE,
+                f"Claims manual section 14: the payout must equal the calculated "
+                f"${payout:,.2f}",
+            )
+        return calculation
+
+    def _validate_payout(self, claim: Claim, request: DecisionRequest) -> None:
+        if (
+            request.decision is DecisionType.APPROVE
+            and request.payout > claim.amount_claimed
+        ):
+            raise WorkflowError(
+                UNPROCESSABLE,
+                f"The payout cannot exceed the ${claim.amount_claimed:,.2f} claimed",
+            )
 
     def _load(self, claim_id: str) -> Claim:
         claim = self._claims.get(claim_id)

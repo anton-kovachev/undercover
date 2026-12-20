@@ -1,19 +1,14 @@
 """UnderCover payout rules for approved claims."""
 
-import json
 from math import ceil, inf
-from pathlib import Path
-from typing import Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from pydantic import BaseModel, Field
 
-DATA = Path(__file__).resolve().parent.parent / "data"
-PLAN_DATA = json.loads((DATA / "plans.json").read_text(encoding="utf-8"))
-PLANS = {plan["plan"]: plan for plan in PLAN_DATA["plans"]}
-ADD_ONS = {add_on["add_on"]: add_on for add_on in PLAN_DATA["add_ons"]}
-DEDUCTIBLE_BENEFITS = PLAN_DATA["deductible_applies_to"]
-
-ELECTRONICS_PLUS_LIMIT = ADD_ONS["electronics_plus"]["electronics_per_item_limit"]
+PLANS: dict[str, dict[str, Any]] = {}
+ADD_ONS: dict[str, dict[str, Any]] = {}
+DEDUCTIBLE_BENEFITS: list[str] = []
+ELECTRONICS_PLUS = "electronics_plus"
 CASH_LIMIT = 100.0
 HOTEL_NIGHT_LIMIT = 350.0
 MEALS_PER_TRAVELER_PER_DAY = 35.0
@@ -58,6 +53,19 @@ class PayoutLine(BaseModel):
     hours: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
+def load_plan_rules(
+    plans: list[dict[str, Any]],
+    add_ons: list[dict[str, Any]],
+    deductible_benefits: list[str],
+) -> None:
+    """Replace the payout rules in place with the plans the store holds."""
+    PLANS.clear()
+    PLANS.update({str(plan["plan"]): plan for plan in plans})
+    ADD_ONS.clear()
+    ADD_ONS.update({str(add_on["add_on"]): add_on for add_on in add_ons})
+    DEDUCTIBLE_BENEFITS[:] = deductible_benefits
+
+
 class PayoutStep(TypedDict):
     """One line in a payout calculation."""
 
@@ -87,7 +95,7 @@ def _limit_for(line: PayoutLine, policy: dict[str, object]) -> float:
             return float(plan["per_item_limit"]) * line.quantity
         case "electronics":
             per_item = (
-                ELECTRONICS_PLUS_LIMIT
+                float(ADD_ONS[ELECTRONICS_PLUS]["electronics_per_item_limit"])
                 if "electronics_plus" in cast(list[str], policy["add_ons"])
                 else plan["per_item_limit"]
             )
