@@ -2,12 +2,14 @@
 
 import logging
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import asynccontextmanager
 from threading import Event, Lock
 from typing import Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -26,6 +28,26 @@ from agent.improver_api import ImproverApi
 from agent.main import current_model, model_for, screening_model
 
 logger = logging.getLogger(__name__)
+
+BACKEND_WAIT_SECONDS = 90.0
+
+
+def _wait_for_backend() -> None:
+    """Wait for the backend to accept connections; it may start after the agent."""
+    deadline = time.monotonic() + BACKEND_WAIT_SECONDS
+    while True:
+        client = backend_client()
+        try:
+            client.get("/api/runs/current")
+            return
+        except httpx.ConnectError:
+            if time.monotonic() >= deadline:
+                return
+        except httpx.HTTPError:
+            return
+        finally:
+            client.close()
+        time.sleep(1)
 
 
 class ResumeRequest(BaseModel):
@@ -336,6 +358,7 @@ def _evaluation_should_stop(evaluation_id: str) -> bool:
 
 def _recover_dispatches() -> None:
     """After a restart, pause any dispatch and stop any evaluation left running."""
+    _wait_for_backend()
     client = backend_client()
     try:
         api = BackendApi(client)
@@ -434,6 +457,7 @@ def _work_round(round_id: str, resume: object | None = None) -> None:
 
 def _recover_rounds() -> None:
     """After a restart, carry every open round on from its checkpoint."""
+    _wait_for_backend()
     client = backend_client()
     try:
         api = ImproverApi(client)

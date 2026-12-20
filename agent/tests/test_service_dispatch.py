@@ -3,10 +3,18 @@
 from threading import Event
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
 from agent import service
+
+wait_for_backend = service._wait_for_backend
+
+
+@pytest.fixture(autouse=True)
+def no_backend_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "_wait_for_backend", lambda: None)
 
 
 class FakeClient:
@@ -159,3 +167,25 @@ def test_evaluation_should_stop_once_no_longer_running(
 
     monkeypatch.setattr(service, "BackendApi", lambda _: StatusApi("stopped"))
     assert service._evaluation_should_stop("EVAL-1") is True
+
+
+def test_wait_for_backend_retries_until_the_backend_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts: list[int] = []
+
+    class Client:
+        def get(self, path: str) -> None:
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise httpx.ConnectError("refused")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(service, "backend_client", Client)
+    monkeypatch.setattr(service.time, "sleep", lambda _: None)
+
+    wait_for_backend()
+
+    assert len(attempts) == 3
