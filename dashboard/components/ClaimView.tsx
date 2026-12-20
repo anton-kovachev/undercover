@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { api } from "../lib/api";
 import { decisionLabel, formatClaimType, formatMoney } from "../lib/format";
-import type { Claim, Handler } from "../lib/types";
+import type { Claim, ClaimSource, Handler } from "../lib/types";
 import { useFetch } from "../lib/useFetch";
 import {
   ResetClaimButton,
@@ -20,6 +20,53 @@ import { StatusBadge } from "./StatusBadge";
 const isRunning = (claim: Claim) =>
   claim.status === "in_progress" ||
   ["tool_call", "tool_result"].includes(claim.events.at(-1)?.kind ?? "");
+
+function sourceLabel(source: ClaimSource): string {
+  if (source.file) {
+    return [
+      source.file,
+      source.system && `system: ${source.system}`,
+      source.owner && `owner: ${source.owner}`,
+      source.reviewed && `reviewed: ${source.reviewed}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  }
+  return source.source === "wording" ? "Policy wording" : "Claims manual";
+}
+
+function DecisionRecord({ claim }: Readonly<{ claim: Claim }>) {
+  return (
+    <>
+      {claim.decided_by && (
+        <>
+          <dt>Decided by</dt>
+          <dd>{claim.decided_by}</dd>
+        </>
+      )}
+      {claim.manual_version && (
+        <>
+          <dt>Claims manual version</dt>
+          <dd>{claim.manual_version}</dd>
+        </>
+      )}
+      {claim.calculation && claim.calculation.length > 0 && (
+        <>
+          <dt>Calculation</dt>
+          <dd>
+            <ol>
+              {claim.calculation.map((step) => (
+                <li key={step.step}>
+                  {step.step}: {formatMoney(step.amount)}
+                </li>
+              ))}
+            </ol>
+          </dd>
+        </>
+      )}
+    </>
+  );
+}
 
 function DecisionPanel({
   claim,
@@ -41,8 +88,16 @@ function DecisionPanel({
       <dd>{claim.reason}</dd>
       <dt>Policy section</dt>
       <dd>{claim.policy_section}</dd>
+      <DecisionRecord claim={claim} />
       <dt>Sign-off</dt>
       <dd>
+        {claim.hold_source === "gateway" && claim.signed_off_by === null && (
+          <p>
+            Gateway refused the payment
+            {claim.hold_reason ? `: ${claim.hold_reason}` : ""}. A handler must
+            sign off.
+          </p>
+        )}
         {claim.signed_off_by === null ? (
           "Not signed off"
         ) : (
@@ -186,18 +241,12 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
 
           {claim.sources && claim.sources.length > 0 && (
             <div className="panel">
-              <h2>Sources read</h2>
+              <h2>Context used</h2>
               <ul>
                 {claim.sources.map((source) => (
                   <li key={source.source_id}>
                     {source.title}{" "}
-                    <span className="tagline">
-                      (
-                      {source.source === "wording"
-                        ? "Policy wording"
-                        : "Claims manual"}
-                      )
-                    </span>
+                    <span className="tagline">({sourceLabel(source)})</span>
                   </li>
                 ))}
               </ul>

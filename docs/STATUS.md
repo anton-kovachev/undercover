@@ -7,7 +7,11 @@ database, the section-14 decision record (calculation match, maker, manual
 version), the Gateway hold route, and the agent's context tools, Gateway route
 and refusal handling (stand-in tested), plus the Phase 4 agent memory (S3 store,
 queued tasks, save node, `search_memory`, `agent.reconcile`), all tested with stub
-AWS clients. Not done: the Day 3 notebook Parts 4-6 rewrite, dashboard panels (Phase 5),
+AWS clients. The dashboard shows a "Context used" panel with file, system, owner and review
+date, the decision maker, manual version and calculation, and a Gateway-refusal
+notice on held claims (component tests only; Playwright not run). `npm run seed`
+reloads the database from `data/` and `context/`. Not done: the Day 3 notebook
+Parts 4-6 rewrite, Playwright/Cypress runs,
 `npm run seed`, and any live Gateway/AWS/SageMaker check.
 
 ## Week 3 S3 memory replacement

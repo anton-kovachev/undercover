@@ -43,7 +43,17 @@ export interface ClaimSource {
   source: string;
   section_id: string;
   title: string;
+  tool?: string;
+  file?: string;
+  system?: string;
+  owner?: string;
+  reviewed?: string;
   created_at: string;
+}
+
+export interface CalculationStep {
+  step: string;
+  amount: number;
 }
 
 export interface Claim extends ClaimSummary {
@@ -64,6 +74,11 @@ export interface Claim extends ClaimSummary {
   error_reason: string | null;
   events: ClaimEvent[];
   sources?: ClaimSource[];
+  decided_by?: string | null;
+  manual_version?: string | null;
+  calculation?: CalculationStep[] | null;
+  hold_source?: string | null;
+  hold_reason?: string | null;
   sign_off_status?: "approved" | "rejected" | null;
   sign_off_note?: string | null;
   sign_off_requested_at?: string | null;

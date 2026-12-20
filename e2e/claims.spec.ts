@@ -155,13 +155,18 @@ test("sources the agent reads for a claim appear on its page", async ({
         source: "wording",
         section_id: "3-trip-delay",
         title: "3. Trip Delay",
+        tool: "read_section",
+        file: "",
+        system: "",
+        owner: "",
+        reviewed: "",
       },
     },
   );
   expect(recorded.ok()).toBe(true);
 
   await page.goto("/claims/CLM-1010");
-  await expect(page.getByText("Sources read")).toBeVisible();
+  await expect(page.getByText("Context used")).toBeVisible();
   await expect(page.getByText("3. Trip Delay")).toBeVisible();
 });
 

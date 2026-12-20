@@ -124,9 +124,63 @@ it("shows the policy and manual sections the agent read for a claim", async () =
     },
   });
   render(<ClaimView claimId="CLM-1001" />);
-  expect(await screen.findByText("Sources read")).toBeDefined();
+  expect(await screen.findByText("Context used")).toBeDefined();
   expect(screen.getByText("3. Trip Delay")).toBeDefined();
   expect(screen.getByText("(Policy wording)")).toBeDefined();
+});
+
+it("attributes a context lookup to its file, system, owner and review date", async () => {
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1001": {
+      ...fullClaim(waitingClaim),
+      sources: [
+        {
+          source_id: 2,
+          claim_id: "CLM-1001",
+          source: "plans.yaml",
+          section_id: "gold",
+          title: "get_plan: gold",
+          tool: "get_plan",
+          file: "plans.yaml",
+          system: "Policy admin",
+          owner: "Product",
+          reviewed: "2026-02-01",
+          created_at: "2026-03-01T10:00:00Z",
+        },
+      ],
+    },
+  });
+  render(<ClaimView claimId="CLM-1001" />);
+  expect(
+    await screen.findByText(
+      "(plans.yaml, system: Policy admin, owner: Product, reviewed: 2026-02-01)",
+    ),
+  ).toBeDefined();
+});
+
+it("shows the maker, manual version, calculation and a gateway refusal", async () => {
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1001": {
+      ...fullClaim(waitingClaim),
+      decision: "approve",
+      payout: 350,
+      reason: "Covered.",
+      policy_section: "Section 3",
+      status: "waiting_for_sign_off",
+      decided_by: "UnderCover Agent v1",
+      manual_version: "2026.2",
+      calculation: [{ step: "Expense less deductible", amount: 350 }],
+      hold_source: "gateway",
+      hold_reason: "Tool Execution Denied",
+    },
+  });
+  render(<ClaimView claimId="CLM-1001" />);
+  expect(await screen.findByText("UnderCover Agent v1")).toBeDefined();
+  expect(screen.getByText("2026.2")).toBeDefined();
+  expect(screen.getByText(/Expense less deductible/)).toBeDefined();
+  expect(screen.getByText(/Gateway refused the payment/)).toBeDefined();
 });
 
 it("signs off and pays a claim waiting for sign-off", async () => {

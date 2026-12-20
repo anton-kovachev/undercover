@@ -22,6 +22,8 @@ from backend.reference import (
     POLICIES,
     ReferenceStore,
 )
+from backend.settings import DATA_DIR
+from backend.settings import load_settings as load_app_settings
 
 REFERENCE_FILES: dict[str, tuple[str, str]] = {
     POLICIES: ("policies.json", "policy_id"),
@@ -101,3 +103,20 @@ def seed(db: Database, data_dir: Path) -> None:
         held_decisions: list[Record] = _read(evaluation_data, "held_out_decisions.json")
         evaluations.seed_set("evaluation", queue_decisions, {})
         evaluations.seed_set("held_out", held_decisions, held_claims)
+
+
+def main() -> None:
+    """Seed the configured database from data/ and context/, without serving."""
+    settings = load_app_settings()
+    database = settings.database_url or settings.database_path
+    if not database:
+        raise RuntimeError("DATABASE_URL must name a database to seed.")
+    db = Database(database)
+    try:
+        seed(db, DATA_DIR)
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()
