@@ -75,8 +75,8 @@ def create_app(  # noqa: C901, PLR0915
     """Build the app for the given settings and agent runner."""
     settings = settings or load_settings()
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    def open_database() -> Database:
+        """Open and seed the database the app runs on."""
         logging.basicConfig(level=settings.log_level)
         if not settings.database_url and not settings.allow_sqlite:
             raise RuntimeError(
@@ -91,12 +91,18 @@ def create_app(  # noqa: C901, PLR0915
             durable=bool(settings.agent_url),
         )
         seed(db, DATA_DIR)
+        return db
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        db = open_database()
         app.state.db = db
         yield
         db.close()
 
     app = FastAPI(title="UnderCover", lifespan=lifespan)
     app.state.settings = settings
+    app.state.open_database = open_database
     app.state.runner = runner
     app.state.dispatch_runner = dispatch_runner
     app.state.resume_dispatch_runner = resume_dispatch_runner

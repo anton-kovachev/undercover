@@ -1,6 +1,7 @@
 """Dependencies that hand each route the storage it needs."""
 
 import secrets
+from threading import Lock
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
@@ -23,10 +24,16 @@ from backend.reference import (
 from backend.usage import UsageRepository
 from backend.workflow import ClaimWorkflow
 
+_database_lock = Lock()
+
 
 def get_database(request: Request) -> Database:
-    """Return the database of the running app."""
-    return request.app.state.db
+    """Return the database of the running app, opening it when no lifespan did."""
+    state = request.app.state
+    with _database_lock:
+        if not hasattr(state, "db"):
+            state.db = state.open_database()
+    return state.db
 
 
 DatabaseDep = Annotated[Database, Depends(get_database)]
