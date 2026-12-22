@@ -264,7 +264,7 @@ def memory_from_env() -> CustomerMemory | None:
         return None
     import boto3  # noqa: PLC0415
 
-    session = boto3.Session()
+    session = boto3.Session(region_name=os.getenv("AWS_REGION", "us-east-1"))
     return CustomerMemory(
         config,
         session.client("s3"),
