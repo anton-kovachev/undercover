@@ -99,10 +99,16 @@ Todo:
 
 Success criteria:
 
-- [ ] Playwright e2e confirms the same name and customer ID on the correct queue row and detail page, including after filtering; the mocked identity failure leaves claims usable and displays an error.
-- [ ] Playwright MCP confirms both pages are readable in light and dark mode and usable at a narrow viewport.
+- [x] Playwright e2e confirms the same name and customer ID on the correct queue row and detail page, including after filtering; the mocked identity failure leaves claims usable and displays an error.
+- [x] Playwright MCP confirms both pages are readable in light and dark mode and usable at a narrow viewport.
 - [ ] `npm run check` passes without live model, Supabase or Langfuse calls in the e2e profile, and without reduced thresholds.
 - [ ] `docs/STATUS.md` records the feature and any verification that could not be run; all completed phases are committed with hooks enabled and no push.
+
+Verification note: `npm run check` reaches Playwright but two existing payout
+assertions expect the gross amounts rather than the current $50-deductible
+payments. The durable suite has the same pre-existing expectation in one test.
+The customer-specific browser tests pass. PostgreSQL verification was skipped
+because no disposable `POSTGRES_INTEGRATION_TEST_URL` was supplied.
 
 ## Out of scope
 

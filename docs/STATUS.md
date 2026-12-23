@@ -1,5 +1,15 @@
 # Status
 
+## Customer identity plan (in progress)
+
+The handler-only customer-identity API, queue column and claim detail panel are
+implemented. Focused API, dashboard, Cypress and customer Playwright tests pass;
+both pages were checked in light and dark mode at a narrow width. PostgreSQL
+verification was skipped without a disposable test URL. `npm run check` fails
+in two existing Playwright payout assertions that expect gross amounts instead
+of payments after the current $50 deductible; the durable suite has the same
+issue in one test.
+
 ## Context plan (in progress)
 
 Done and tested offline: the context MCP server, documents/plans seeded into the

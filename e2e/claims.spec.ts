@@ -8,6 +8,36 @@ test("the dashboard shows the backend is up", async ({ page }) => {
   await expect(page.getByText("Backend: up")).toBeVisible();
 });
 
+test("the queue and claim detail show the same customer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Waiting \(/ }).click();
+  const row = page.getByRole("row").filter({ hasText: "CLM-1001" });
+  await expect(row.getByText("Maya Patel")).toBeVisible();
+  await expect(row.getByText("CUS-3001")).toBeVisible();
+  await row.getByRole("link", { name: "CLM-1001" }).click();
+  const customer = page.locator(".panel").filter({
+    has: page.getByRole("heading", { name: "Customer", exact: true }),
+  });
+  await expect(customer.getByText("Maya Patel")).toBeVisible();
+  await expect(customer.getByText("CUS-3001")).toBeVisible();
+});
+
+test("customer lookup failure does not hide the queue", async ({ page }) => {
+  await page.route("**/api/claims/customer-identities", async (route) => {
+    await route.fulfill({
+      status: 503,
+      json: { detail: "Customer data unavailable" },
+    });
+  });
+  await page.goto("/");
+  await expect(
+    page.getByText(
+      "Could not load customer details: Customer data unavailable",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "CLM-1001" })).toBeVisible();
+});
+
 test("the queue lists every claim with counts and a status filter", async ({
   page,
 }) => {

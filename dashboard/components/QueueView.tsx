@@ -256,7 +256,11 @@ export function QueueView() {
         {identityError && (
           <p role="alert">Could not load customer details: {identityError}</p>
         )}
-        <div className="claim-table-scroll">
+        <div
+          className="claim-table-scroll"
+          role="region"
+          aria-label="Claims table"
+        >
           <ClaimTable
             claims={shown}
             identities={identities}
