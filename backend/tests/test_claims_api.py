@@ -1,4 +1,53 @@
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
+
+from backend.claims import ClaimRepository, EventRepository, SourceRepository
+from backend.database import Database
+from backend.evaluations import EvaluationRepository
+
+
+def test_customer_identities_use_one_query_and_keep_missing_names(db: Database) -> None:
+    claims = ClaimRepository(db, EventRepository(db), SourceRepository(db))
+    db.execute(
+        "UPDATE claims SET customer_id = ? WHERE claim_id = ?",
+        ("CUS-3001", "CLM-1002"),
+    )
+    with patch.object(db, "fetch_all", wraps=db.fetch_all) as fetch_all:
+        identities = claims.list_customer_identities()
+    assert fetch_all.call_count == 1
+    assert identities[0].model_dump() == {
+        "claim_id": "CLM-1001",
+        "customer_id": "CUS-3001",
+        "customer_name": "Maya Patel",
+    }
+    assert identities[1].customer_name == "Maya Patel"
+    db.execute(
+        "UPDATE reference SET data = ? WHERE kind = ? AND key = ?",
+        ('{"name": ""}', "customers", "CUS-3001"),
+    )
+    missing_name = claims.customer_identity("CLM-1001")
+    assert missing_name is not None
+    assert missing_name.customer_name is None
+    db.execute(
+        "DELETE FROM reference WHERE kind = ? AND key = ?", ("customers", "CUS-3001")
+    )
+    identity = claims.customer_identity("CLM-1001")
+    assert identity is not None
+    assert identity.customer_id == "CUS-3001"
+    assert identity.customer_name is None
+    assert claims.customer_identity("CLM-9999") is None
+
+
+def test_customer_identities_exclude_evaluation_copies_from_queue(db: Database) -> None:
+    claims = ClaimRepository(db, EventRepository(db), SourceRepository(db))
+    evaluation = EvaluationRepository(db).create("held_out", 5, True)
+    copy_id = evaluation.claims[0].copy_claim_id
+    assert claims.customer_identity(copy_id) is not None
+    assert copy_id not in {
+        identity.claim_id for identity in claims.list_customer_identities()
+    }
+    assert len(claims.list_customer_identities()) == len(claims.list_summaries())
 
 
 def test_queue_lists_every_claim_as_waiting(client: TestClient) -> None:

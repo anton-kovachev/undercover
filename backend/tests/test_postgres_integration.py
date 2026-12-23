@@ -106,6 +106,11 @@ def test_seeding_and_reading_claims_round_trips_through_postgres(
     assert claim is not None
     assert claim.claim_id == "CLM-1001"
     assert claim.status == "waiting"
+    identity = claims.customer_identity("CLM-1001")
+    assert identity is not None
+    assert identity.customer_id == "CUS-3001"
+    assert identity.customer_name == "Maya Patel"
+    assert identity in claims.list_customer_identities()
 
 
 def test_a_durable_dispatch_status_round_trips_through_postgres(

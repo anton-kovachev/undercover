@@ -140,6 +140,14 @@ class ClaimSource(BaseModel):
     reviewed: str = ""
 
 
+class ClaimCustomerIdentity(BaseModel):
+    """The customer identity shown to a claims handler."""
+
+    claim_id: str
+    customer_id: str
+    customer_name: str | None
+
+
 class ClaimSummary(BaseModel):
     """A claim as a row of the queue."""
 

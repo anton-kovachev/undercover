@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from backend.database import Database, Record
 from backend.models import (
     Claim,
+    ClaimCustomerIdentity,
     ClaimDocument,
     ClaimItem,
     ClaimSource,
@@ -149,6 +150,38 @@ class ClaimRepository:
             "ORDER BY claim_id"
         )
         return [ClaimSummary.model_validate(dict(row)) for row in rows]
+
+    def list_customer_identities(self) -> list[ClaimCustomerIdentity]:
+        """Return customer identities for the live queue."""
+        rows = self._db.fetch_all(
+            "SELECT claims.claim_id, claims.customer_id, reference.data "
+            "FROM claims LEFT JOIN reference ON reference.kind = 'customers' "
+            "AND reference.key = claims.customer_id "
+            "WHERE NOT EXISTS (SELECT 1 FROM evaluation_claims "
+            "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
+            "ORDER BY claims.claim_id"
+        )
+        return [self._customer_identity(dict(row)) for row in rows]
+
+    def customer_identity(self, claim_id: str) -> ClaimCustomerIdentity | None:
+        """Return a claim's customer identity, including evaluation copies."""
+        row = self._db.fetch_one(
+            "SELECT claims.claim_id, claims.customer_id, reference.data "
+            "FROM claims LEFT JOIN reference ON reference.kind = 'customers' "
+            "AND reference.key = claims.customer_id WHERE claims.claim_id = ?",
+            (claim_id,),
+        )
+        return self._customer_identity(dict(row)) if row else None
+
+    @staticmethod
+    def _customer_identity(row: Record) -> ClaimCustomerIdentity:
+        customer = json.loads(row["data"]) if row["data"] else {}
+        name = customer.get("name")
+        return ClaimCustomerIdentity(
+            claim_id=row["claim_id"],
+            customer_id=row["customer_id"],
+            customer_name=name if isinstance(name, str) and name.strip() else None,
+        )
 
     def get(self, claim_id: str) -> Claim | None:
         """Return a claim in full, with its events."""
