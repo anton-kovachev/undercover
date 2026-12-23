@@ -10,6 +10,7 @@ from backend.dependencies import (
 )
 from backend.models import (
     Claim,
+    ClaimCustomerIdentity,
     ClaimSummary,
     ResetClaimsRequest,
     ResetClaimsResponse,
@@ -22,6 +23,25 @@ router = APIRouter(prefix="/api/claims")
 def list_claims(claims: ClaimsDep, _: SharedAccessDep) -> list[ClaimSummary]:
     """List every claim in the queue with its status."""
     return claims.list_summaries()
+
+
+@router.get("/customer-identities", operation_id="list_claim_customer_identities")
+def list_customer_identities(
+    claims: ClaimsDep, _: CurrentHandlerDep
+) -> list[ClaimCustomerIdentity]:
+    """List customer identities for the live claims queue."""
+    return claims.list_customer_identities()
+
+
+@router.get("/{claim_id}/customer-identity", operation_id="get_claim_customer_identity")
+def get_customer_identity(
+    claim_id: str, claims: ClaimsDep, _: CurrentHandlerDep
+) -> ClaimCustomerIdentity:
+    """Return a claim's customer identity."""
+    identity = claims.customer_identity(claim_id)
+    if identity is None:
+        raise HTTPException(404, f"Claim {claim_id} not found")
+    return identity
 
 
 @router.post("/reset", operation_id="reset_claims")

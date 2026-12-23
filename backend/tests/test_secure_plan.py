@@ -32,6 +32,12 @@ def test_agent_openapi_contains_only_the_claim_agent_operations(
         "pay_claim",
     }
     assert "servers" not in schema
+    assert "/api/claims/customer-identities" not in schema["paths"]
+    assert "/api/claims/{claim_id}/customer-identity" not in schema["paths"]
+    claim = client.get("/api/claims/CLM-1001").json()
+    assert "customer_name" not in claim
+    assert "email" not in claim
+    assert "phone" not in claim
 
 
 def test_lambda_health_handler_does_not_run_application_lifespan() -> None:

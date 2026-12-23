@@ -46,10 +46,10 @@ Todo:
 
 Success criteria:
 
-- [ ] With authentication enabled, both identity reads succeed for a registered handler and reject an agent key alone or an unauthenticated caller; the auth-disabled demo can use them.
-- [ ] The queue endpoint returns only the three identity fields for live claims; the detail endpoint returns the matching identity or 404 for an unknown claim.
-- [ ] Existing shared claim and customer-history API responses remain compatible and do not gain customer names or contact details; the restricted agent OpenAPI document does not expose the new routes.
-- [ ] Focused route and authentication tests pass, including the missing-reference case and operation metadata checks.
+- [x] With authentication enabled, both identity reads succeed for a registered handler and reject an agent key alone or an unauthenticated caller; the auth-disabled demo can use them.
+- [x] The queue endpoint returns only the three identity fields for live claims; the detail endpoint returns the matching identity or 404 for an unknown claim.
+- [x] Existing shared claim and customer-history API responses remain compatible and do not gain customer names or contact details; the restricted agent OpenAPI document does not expose the new routes.
+- [x] Focused route and authentication tests pass, including the missing-reference case and operation metadata checks.
 
 ## Phase 3: Claims queue
 

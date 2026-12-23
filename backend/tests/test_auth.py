@@ -108,6 +108,32 @@ def test_shared_read_accepts_key_or_handler_but_not_neither(
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/api/claims/customer-identities", "/api/claims/CLM-1001/customer-identity"],
+)
+def test_customer_identity_requires_handler(auth_client: TestClient, path: str) -> None:
+    assert auth_client.get(path).status_code == 401
+    assert (
+        auth_client.get(path, headers={"X-API-Key": "test-agent-key"}).status_code
+        == 401
+    )
+    assert (
+        auth_client.get(
+            path,
+            headers={"Authorization": f"Bearer {token('unknown@example.com')}"},
+        ).status_code
+        == 403
+    )
+    response = auth_client.get(
+        path,
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert response.status_code == 200
+
+
 def test_registered_handler_can_start_dispatch(auth_client: TestClient) -> None:
     response = auth_client.post(
         "/api/dispatches",

@@ -50,6 +50,29 @@ def test_customer_identities_exclude_evaluation_copies_from_queue(db: Database) 
     assert len(claims.list_customer_identities()) == len(claims.list_summaries())
 
 
+def test_customer_identity_routes_return_only_identity(
+    client: TestClient, db: Database
+) -> None:
+    expected = {
+        "claim_id": "CLM-1001",
+        "customer_id": "CUS-3001",
+        "customer_name": "Maya Patel",
+    }
+    queue = client.get("/api/claims/customer-identities")
+    assert queue.status_code == 200
+    assert queue.json()[0] == expected
+    assert len(queue.json()) == len(client.get("/api/claims").json())
+    assert client.get("/api/claims/CLM-1001/customer-identity").json() == expected
+    assert client.get("/api/claims/CLM-9999/customer-identity").status_code == 404
+    db.execute(
+        "DELETE FROM reference WHERE kind = ? AND key = ?", ("customers", "CUS-3001")
+    )
+    assert client.get("/api/claims/CLM-1001/customer-identity").json() == {
+        **expected,
+        "customer_name": None,
+    }
+
+
 def test_queue_lists_every_claim_as_waiting(client: TestClient) -> None:
     claims = client.get("/api/claims").json()
     assert len(claims) == 26
