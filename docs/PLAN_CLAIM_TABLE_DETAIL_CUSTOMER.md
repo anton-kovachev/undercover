@@ -65,10 +65,10 @@ Todo:
 
 Success criteria:
 
-- [ ] A component test verifies two different claims show their own names and IDs, including after status filtering, and claim links still lead to the correct detail pages.
-- [ ] A missing name shows `Name unavailable` with the stored ID; a failed identity request shows a clear error while the queue remains visible.
-- [ ] Existing filters, counts and decision charts continue to use the claim list unchanged.
-- [ ] Focused dashboard unit and Cypress component tests pass.
+- [x] A component test verifies two different claims show their own names and IDs, including after status filtering, and claim links still lead to the correct detail pages.
+- [x] A missing name shows `Name unavailable` with the stored ID; a failed identity request shows a clear error while the queue remains visible.
+- [x] Existing filters, counts and decision charts continue to use the claim list unchanged.
+- [x] Focused dashboard unit and Cypress component tests pass.
 
 ## Phase 4: Claim detail
 

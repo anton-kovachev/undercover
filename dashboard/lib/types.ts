@@ -25,6 +25,12 @@ export interface ClaimSummary {
   thread_id?: string | null;
 }
 
+export interface ClaimCustomerIdentity {
+  claim_id: string;
+  customer_id: string;
+  customer_name: string | null;
+}
+
 export interface ClaimItem {
   description: string;
   category: string;

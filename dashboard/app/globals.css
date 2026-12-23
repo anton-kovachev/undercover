@@ -624,6 +624,10 @@ main {
   gap: 1rem;
 }
 
+.claim-table-scroll {
+  overflow-x: auto;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

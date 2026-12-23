@@ -205,6 +205,9 @@ function DispatchControls({
 
 export function QueueView() {
   const { data: claims, error, reload } = useFetch(api.listClaims);
+  const { data: identities, error: identityError } = useFetch(
+    api.listClaimCustomerIdentities,
+  );
   const [filter, setFilter] = useState<Filter>("all");
 
   if (error) {
@@ -250,7 +253,16 @@ export function QueueView() {
       </div>
       <DecisionCategoryCharts claims={claims} />
       <div className="panel">
-        <ClaimTable claims={shown} />
+        {identityError && (
+          <p role="alert">Could not load customer details: {identityError}</p>
+        )}
+        <div className="claim-table-scroll">
+          <ClaimTable
+            claims={shown}
+            identities={identities}
+            identityError={identityError}
+          />
+        </div>
       </div>
     </section>
   );

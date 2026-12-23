@@ -1,5 +1,6 @@
 import type {
   Claim,
+  ClaimCustomerIdentity,
   ClaimSummary,
   ConfigurationVersion,
   Handler,
@@ -49,6 +50,16 @@ export const queue: ClaimSummary[] = [
   signOffClaim,
   decidedClaim,
   errorClaim,
+];
+
+export const customerIdentities: ClaimCustomerIdentity[] = [
+  {
+    claim_id: "CLM-1001",
+    customer_id: "CUS-3001",
+    customer_name: "Maya Patel",
+  },
+  { claim_id: "CLM-1003", customer_id: "CUS-3003", customer_name: "Alex Chen" },
+  { claim_id: "CLM-1004", customer_id: "CUS-3004", customer_name: null },
 ];
 
 export function fullClaim(summary: ClaimSummary): Claim {

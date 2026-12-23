@@ -1,5 +1,6 @@
 import type {
   Claim,
+  ClaimCustomerIdentity,
   ClaimHistoryEntry,
   ClaimSummary,
   ConfigurationVersion,
@@ -68,6 +69,10 @@ function post<T>(path: string, body?: object): Promise<T> {
 
 export const api = {
   listClaims: () => request<ClaimSummary[]>("/claims"),
+  listClaimCustomerIdentities: () =>
+    request<ClaimCustomerIdentity[]>("/claims/customer-identities"),
+  getClaimCustomerIdentity: (id: string) =>
+    request<ClaimCustomerIdentity>(`/claims/${id}/customer-identity`),
   getClaim: (id: string) => request<Claim>(`/claims/${id}`),
   resetClaim: (id: string) => post<Claim>(`/claims/${id}/reset`),
   resetClaims: (claimIds: string[] = []) =>

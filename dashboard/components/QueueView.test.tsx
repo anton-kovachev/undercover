@@ -7,9 +7,16 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { queue, waitingClaim } from "../test-data/fixtures";
-import { stubFetch } from "../test-data/fakeFetch";
+import { customerIdentities, queue, waitingClaim } from "../test-data/fixtures";
+import { stubFetch as stubRoutes, type Routes } from "../test-data/fakeFetch";
 import { QueueView } from "./QueueView";
+
+function stubFetch(routes: Routes) {
+  return stubRoutes({
+    "GET /api/claims/customer-identities": customerIdentities,
+    ...routes,
+  });
+}
 
 afterEach(() => {
   cleanup();
@@ -30,6 +37,41 @@ it("shows counts per status and filters the table", async () => {
   expect(screen.getByText("CLM-1004")).toBeDefined();
   fireEvent.click(screen.getByText("In progress (0)"));
   expect(screen.getByText("No claims with this status.")).toBeDefined();
+});
+
+it("matches customer identities to claim rows when filtering", async () => {
+  stubFetch({
+    "GET /api/claims": queue,
+    "GET /api/claims/customer-identities": [...customerIdentities].reverse(),
+  });
+  render(<QueueView />);
+  const first = (await screen.findByText("CLM-1001")).closest("tr");
+  if (!first) throw new Error("Missing claim row");
+  expect(within(first).getByText("Maya Patel")).toBeDefined();
+  expect(within(first).getByText("CUS-3001")).toBeDefined();
+  const second = screen.getByText("CLM-1003").closest("tr");
+  if (!second) throw new Error("Missing claim row");
+  expect(within(second).getByText("Alex Chen")).toBeDefined();
+  expect(within(second).getByText("CUS-3003")).toBeDefined();
+  fireEvent.click(screen.getByText("Decided (1)"));
+  const decided = screen.getByText("CLM-1004").closest("tr");
+  if (!decided) throw new Error("Missing claim row");
+  expect(within(decided).getByText("Name unavailable")).toBeDefined();
+  expect(within(decided).getByText("CUS-3004")).toBeDefined();
+});
+
+it("keeps claims visible if customer identities fail to load", async () => {
+  stubFetch({
+    "GET /api/claims": queue,
+    "GET /api/claims/customer-identities": new Error("Identity service failed"),
+  });
+  render(<QueueView />);
+  expect(await screen.findByText("CLM-1001")).toBeDefined();
+  expect(
+    await screen.findByText(
+      /Could not load customer details: Identity service failed/,
+    ),
+  ).toBeDefined();
 });
 
 it("groups decisions by policy wording category with hover percentages", async () => {
