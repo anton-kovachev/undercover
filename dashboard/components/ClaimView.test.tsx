@@ -33,6 +33,16 @@ afterEach(() => {
 });
 
 const reference = {
+  ...Object.fromEntries(
+    ["CLM-1001", "CLM-1003", "CLM-1004", "CLM-1007"].map((claimId) => [
+      `GET /api/claims/${claimId}/customer-identity`,
+      {
+        claim_id: claimId,
+        customer_id: "CUS-3001",
+        customer_name: "Maya Patel",
+      },
+    ]),
+  ),
   "GET /api/policies/POL-2001": {
     policy_id: "POL-2001",
     plan: { plan: "premium", name: "Premium", deductible: 50 },
@@ -57,6 +67,8 @@ it("shows a waiting claim in full and runs the agent", async () => {
   });
   render(<ClaimView claimId="CLM-1001" />);
   expect(await screen.findByText("The flight was delayed.")).toBeDefined();
+  expect(await screen.findByText("Maya Patel")).toBeDefined();
+  expect(screen.getByText("CUS-3001")).toBeDefined();
   expect(await screen.findByText(/Premium plan/)).toBeDefined();
   expect(screen.getByText("No decision yet.")).toBeDefined();
   expect(screen.getByText("No earlier claims.")).toBeDefined();
@@ -67,6 +79,43 @@ it("shows a waiting claim in full and runs the agent", async () => {
       expect.objectContaining({ method: "POST" }),
     );
   });
+});
+
+it("shows an unavailable name on an evaluation copy", async () => {
+  const id = "EVAL-COPY-1";
+  stubFetch({
+    ...reference,
+    [`GET /api/claims/${id}`]: {
+      ...fullClaim(waitingClaim),
+      claim_id: id,
+      evaluation_copy: true,
+    },
+    [`GET /api/claims/${id}/customer-identity`]: {
+      claim_id: id,
+      customer_id: "CUS-3001",
+      customer_name: null,
+    },
+  });
+  render(<ClaimView claimId={id} />);
+  expect(await screen.findByText("Name unavailable")).toBeDefined();
+  expect(screen.getByText("CUS-3001")).toBeDefined();
+  expect(screen.getByText("The flight was delayed.")).toBeDefined();
+});
+
+it("keeps the claim usable when the identity request fails", async () => {
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1001": fullClaim(waitingClaim),
+    "GET /api/claims/CLM-1001/customer-identity": new Error(
+      "Identity unavailable",
+    ),
+  });
+  render(<ClaimView claimId="CLM-1001" />);
+  expect(
+    await screen.findByText(/Could not load customer details/),
+  ).toBeDefined();
+  expect(screen.getByText("CUS-3001")).toBeDefined();
+  expect(screen.getByText("Run agent")).toBeDefined();
 });
 
 it("shows the error when the agent cannot start", async () => {

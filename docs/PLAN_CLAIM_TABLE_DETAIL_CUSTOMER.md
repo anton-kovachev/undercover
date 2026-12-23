@@ -82,9 +82,9 @@ Todo:
 
 Success criteria:
 
-- [ ] The CLM-1001 page displays Maya Patel and CUS-3001 with clear labels, alongside its existing story, policy and history.
-- [ ] Missing customer data does not prevent the claim or its actions from rendering; a failed identity request is visibly reported.
-- [ ] Focused claim-detail tests pass and existing action, polling and history tests remain green.
+- [x] The CLM-1001 page displays Maya Patel and CUS-3001 with clear labels, alongside its existing story, policy and history.
+- [x] Missing customer data does not prevent the claim or its actions from rendering; a failed identity request is visibly reported.
+- [x] Focused claim-detail tests pass and existing action, polling and history tests remain green.
 
 ## Phase 5: End-to-end verification and handoff
 

@@ -197,6 +197,35 @@ function HandlerActions({
   return null;
 }
 
+function CustomerPanel({ claim }: Readonly<{ claim: Claim }>) {
+  const claimId = claim.claim_id;
+  const loadIdentity = useCallback(
+    () => api.getClaimCustomerIdentity(claimId),
+    [claimId],
+  );
+  const { data: identity, error: identityError } = useFetch(loadIdentity);
+  let customerName = "Loading customer";
+  if (identity?.claim_id === claimId) {
+    customerName = identity.customer_name ?? "Name unavailable";
+  } else if (identityError) {
+    customerName = "Name unavailable";
+  }
+  return (
+    <div className="panel">
+      <h2>Customer</h2>
+      <dl>
+        <dt>Customer ID</dt>
+        <dd>{claim.customer_id}</dd>
+        <dt>Name</dt>
+        <dd>{customerName}</dd>
+      </dl>
+      {identityError && (
+        <p role="alert">Could not load customer details: {identityError}</p>
+      )}
+    </div>
+  );
+}
+
 export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
   const [actionPending, setActionPending] = useState(false);
   const load = useCallback(() => api.getClaim(claimId), [claimId]);
@@ -234,6 +263,7 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
 
       <div className="claim-layout">
         <div className="claim-main">
+          <CustomerPanel claim={claim} />
           <div className="panel">
             <h2>Decision</h2>
             <DecisionPanel claim={claim} handlers={handlers ?? []} />
