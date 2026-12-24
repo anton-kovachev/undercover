@@ -1,0 +1,267 @@
+"""Separate, customer-scoped storage for claimed items."""
+
+import json
+import math
+import os
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from botocore.exceptions import ClientError
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent.memory import (
+    NOT_FOUND,
+    CustomerMemory,
+    MemoryConfig,
+    MemoryConfigError,
+    _digest,
+    _identifier,
+    config_from_env,
+)
+
+ITEM_INDEX = "UNDERCOVER_ITEM_MEMORY_INDEX"
+
+
+@dataclass(frozen=True)
+class ItemMemoryConfig:
+    """The existing memory resources and a distinct item index."""
+
+    memory: MemoryConfig
+    index: str
+
+    def __post_init__(self) -> None:
+        if not self.index or self.index == self.memory.index:
+            raise MemoryConfigError("Item memory needs a separate vector index.")
+
+
+def item_config_from_env() -> ItemMemoryConfig | None:
+    """Read item settings without changing summary-only configuration."""
+    index = os.getenv(ITEM_INDEX, "")
+    if not index:
+        return None
+    memory = config_from_env()
+    if memory is None:
+        raise MemoryConfigError("Item memory requires all summary memory settings.")
+    return ItemMemoryConfig(memory, index)
+
+
+class ClaimedItem(BaseModel):
+    """The item fields available on a claim."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(min_length=1)
+    category: str = Field(min_length=1)
+    amount: float = Field(ge=0, allow_inf_nan=False)
+
+
+class ItemMatch(ClaimedItem):
+    """A verified earlier claim item."""
+
+    claim_id: str
+    position: int
+
+
+def _encoded(value: object) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+
+
+class ItemMemory:
+    """Write immutable item snapshots and publish them with an S3 condition."""
+
+    def __init__(
+        self, config: ItemMemoryConfig, s3: Any, vectors: Any, runtime: Any
+    ) -> None:
+        self.config = config
+        self.s3 = s3
+        self.vectors = vectors
+        self.embedding = CustomerMemory(config.memory, s3, vectors, runtime)
+
+    @staticmethod
+    def prefix(customer_id: str, claim_id: str) -> str:
+        """Return the dedicated prefix for one customer's claim items."""
+        return f"customers/{_identifier(customer_id)}/items/{_identifier(claim_id)}"
+
+    def _manifest(self, key: str) -> tuple[dict[str, Any] | None, str | None]:
+        try:
+            result = self.s3.get_object(
+                Bucket=self.config.memory.object_bucket, Key=key
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] in NOT_FOUND:
+                return None, None
+            raise
+        value = json.loads(result["Body"].read())
+        if not isinstance(value, dict):
+            raise ValueError("Invalid item memory manifest.")
+        return value, str(result["ETag"])
+
+    def _remove_retired(self, prefix: str, manifest: dict[str, Any]) -> None:
+        retired = manifest.get("retired")
+        if retired is None:
+            return
+        if not isinstance(retired, dict):
+            raise ValueError("Invalid retired item snapshot.")
+        version, count = retired.get("version"), retired.get("count")
+        if (
+            not isinstance(version, str)
+            or not version.isalnum()
+            or isinstance(count, bool)
+            or not isinstance(count, int)
+            or count < 0
+        ):
+            raise ValueError("Invalid retired item snapshot.")
+        keys = [f"{prefix}/{version}/{position}.json" for position in range(count)]
+        for start in range(0, len(keys), 500):
+            self.vectors.delete_vectors(
+                vectorBucketName=self.config.memory.vector_bucket,
+                indexName=self.config.index,
+                keys=[_digest(key) for key in keys[start : start + 500]],
+            )
+        for key in keys:
+            self.s3.delete_object(Bucket=self.config.memory.object_bucket, Key=key)
+
+    def verified(
+        self, metadata: dict[str, Any], customer_id: str, exclude_claim: str
+    ) -> ItemMatch | None:
+        """Verify the customer, current snapshot and authoritative item object."""
+        if metadata.get("customer_id") != customer_id:
+            raise ValueError("Item vector belongs to another customer.")
+        claim_id, version, position = (
+            metadata.get("claim_id"),
+            metadata.get("version"),
+            metadata.get("position"),
+        )
+        if (
+            not isinstance(claim_id, str)
+            or not isinstance(version, str)
+            or not version.isalnum()
+            or isinstance(position, bool)
+            or not isinstance(position, int)
+            or position < 0
+        ):
+            raise ValueError("Invalid item vector metadata.")
+        if claim_id == exclude_claim:
+            return None
+        prefix = self.prefix(customer_id, claim_id)
+        key = f"{prefix}/{version}/{position}.json"
+        if metadata.get("object_key") != key:
+            raise ValueError("Invalid item object key.")
+        manifest, _ = self._manifest(f"{prefix}/manifest.json")
+        if manifest is None or manifest.get("version") != version:
+            return None
+        if (
+            manifest.get("customer_id") != customer_id
+            or manifest.get("claim_id") != claim_id
+            or not isinstance(manifest.get("count"), int)
+            or position >= manifest["count"]
+        ):
+            raise ValueError("Invalid item memory manifest.")
+        try:
+            response = self.s3.get_object(
+                Bucket=self.config.memory.object_bucket, Key=key
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] in NOT_FOUND:
+                return None
+            raise
+        record = json.loads(response["Body"].read())
+        if not isinstance(record, dict) or any(
+            record.get(field) != metadata.get(field)
+            for field in (
+                "customer_id",
+                "claim_id",
+                "position",
+                "version",
+                "category",
+                "amount",
+            )
+        ):
+            raise ValueError("Item object does not match vector metadata.")
+        return ItemMatch.model_validate(
+            {field: record.get(field) for field in ItemMatch.model_fields}
+        )
+
+    def save(self, customer_id: str, claim_id: str, items: list[ClaimedItem]) -> None:
+        """Save every occurrence and publish the snapshot only after indexing."""
+        prefix = self.prefix(customer_id, claim_id)
+        data = [item.model_dump(mode="json") for item in items]
+        if any(not math.isfinite(item.amount) for item in items):
+            raise ValueError("Claimed amounts must be finite.")
+        content_hash = _digest(_encoded(data).decode("utf-8"))
+        manifest_key = f"{prefix}/manifest.json"
+        previous, etag = self._manifest(manifest_key)
+        if previous is not None:
+            if (
+                previous.get("customer_id") != customer_id
+                or previous.get("claim_id") != claim_id
+            ):
+                raise ValueError("Item memory manifest does not match the claim.")
+            self._remove_retired(prefix, previous)
+            if previous.get("content_hash") == content_hash:
+                return
+
+        version = uuid.uuid4().hex
+
+        for position, item in enumerate(items):
+            key = f"{prefix}/{version}/{position}.json"
+            record = {
+                "customer_id": customer_id,
+                "claim_id": claim_id,
+                "position": position,
+                "version": version,
+                **item.model_dump(mode="json"),
+            }
+            text = (
+                f"Description: {item.description}; category: {item.category}; "
+                f"claimed amount: {item.amount}"
+            )
+            self.s3.put_object(
+                Bucket=self.config.memory.object_bucket,
+                Key=key,
+                Body=_encoded(record),
+                ContentType="application/json",
+            )
+            self.vectors.put_vectors(
+                vectorBucketName=self.config.memory.vector_bucket,
+                indexName=self.config.index,
+                vectors=[
+                    {
+                        "key": _digest(key),
+                        "data": {"float32": self.embedding.embed(text)},
+                        "metadata": {
+                            "customer_id": customer_id,
+                            "claim_id": claim_id,
+                            "category": item.category,
+                            "amount": item.amount,
+                            "position": position,
+                            "object_key": key,
+                            "version": version,
+                        },
+                    }
+                ],
+            )
+        condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
+        manifest: dict[str, Any] = {
+            "customer_id": customer_id,
+            "claim_id": claim_id,
+            "version": version,
+            "content_hash": content_hash,
+            "count": len(items),
+        }
+        if previous is not None:
+            manifest["retired"] = {
+                "version": previous["version"],
+                "count": previous["count"],
+            }
+        self.s3.put_object(
+            Bucket=self.config.memory.object_bucket,
+            Key=manifest_key,
+            Body=_encoded(manifest),
+            ContentType="application/json",
+            **condition,
+        )
+        self._remove_retired(prefix, manifest)

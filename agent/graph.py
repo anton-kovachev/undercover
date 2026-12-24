@@ -17,6 +17,7 @@ from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
 from agent.context import Route, ToolRefusal
+from agent.item_memory import item_config_from_env
 from agent.memory import memory_from_env, save_pending
 from agent.middleware import MAX_REASONING_CHARACTERS, clip, reasoning
 from agent.screening import (
@@ -113,6 +114,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
 ) -> Any:
     """Build a durable claim graph for one backend client."""
     route = Route()
+    if not evaluation_id:
+        item_config_from_env()
     memory = None if evaluation_id else memory_from_env()
     tools = build_durable_tools(api, claim_id, route, memory)
     model_with_tools = llm.bind_tools(tools)

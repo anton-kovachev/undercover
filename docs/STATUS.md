@@ -1,5 +1,20 @@
 # Status
 
+## Claimed-item memory plan (in progress)
+
+The isolated S3 item-memory storage foundation and offline tests are in place.
+It is not yet connected to claim processing, search or historical backfill and
+must not be treated as an available feature. `UNDERCOVER_ITEM_MEMORY_INDEX`
+selects a separate existing S3 Vectors index and requires all five existing
+`UNDERCOVER_MEMORY_*` settings. The item index must use the same embedding
+model, dimension and distance metric as the configured endpoint. The agent
+role needs S3 read/write/delete on the dedicated customer item prefix,
+S3 Vectors put/query/get/delete on the item index, and SageMaker endpoint
+invocation; these permissions do not replace customer authorization.
+Superseded published snapshots are removed; failed unpublished snapshots may
+leave unreachable objects and vectors and need a future safe cleanup process.
+No live AWS resources have been created or tested for this feature.
+
 ## Customer identity plan (in progress)
 
 The handler-only customer-identity API, queue column and claim detail panel are

@@ -1,0 +1,244 @@
+import hashlib
+import io
+import json
+from typing import Any
+
+import pytest
+from botocore.exceptions import ClientError
+from pydantic import ValidationError
+
+from agent.item_memory import (
+    ClaimedItem,
+    ItemMemory,
+    ItemMemoryConfig,
+    item_config_from_env,
+)
+from agent.memory import MemoryConfig, MemoryConfigError
+from agent.tests.test_memory import Embeddings, Vectors
+
+
+class ConditionalObjects:
+    def __init__(self) -> None:
+        self.items: dict[str, bytes] = {}
+        self.before_publish: Any = None
+
+    def put_object(self, **request: Any) -> None:  # noqa: ANN401
+        key = request["Key"]
+        if key.endswith("/manifest.json") and self.before_publish is not None:
+            callback, self.before_publish = self.before_publish, None
+            callback()
+        current = self.items.get(key)
+        etag = (
+            hashlib.md5(current, usedforsecurity=False).hexdigest() if current else None
+        )
+        if request.get("IfNoneMatch") == "*" and current is not None:
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        if "IfMatch" in request and request["IfMatch"] != etag:
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+        self.items[key] = request["Body"]
+
+    def get_object(self, **request: Any) -> dict[str, Any]:  # noqa: ANN401
+        value = self.items.get(request["Key"])
+        if value is None:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {
+            "Body": io.BytesIO(value),
+            "ETag": hashlib.md5(value, usedforsecurity=False).hexdigest(),
+        }
+
+    def delete_object(self, **request: Any) -> None:  # noqa: ANN401
+        self.items.pop(request["Key"], None)
+
+
+class ItemVectors(Vectors):
+    def __init__(self) -> None:
+        super().__init__()
+        self.indexes: list[str] = []
+        self.fail_delete = False
+
+    def put_vectors(self, **request: Any) -> None:  # noqa: ANN401
+        self.indexes.append(request["indexName"])
+        super().put_vectors(**request)
+
+    def delete_vectors(self, **request: Any) -> None:  # noqa: ANN401
+        if self.fail_delete:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "DeleteVectors")
+        for key in request["keys"]:
+            self.items.pop(key, None)
+
+
+@pytest.fixture
+def item_stores() -> tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings]:
+    objects, vectors, runtime = ConditionalObjects(), ItemVectors(), Embeddings()
+    config = ItemMemoryConfig(
+        MemoryConfig("objects", "vectors", "summary", "ep", 2), "items"
+    )
+    return ItemMemory(config, objects, vectors, runtime), objects, vectors, runtime
+
+
+def item(description: str = "Camera", amount: float = 99.5) -> ClaimedItem:
+    return ClaimedItem(description=description, category="electronics", amount=amount)
+
+
+def test_item_config_is_opt_in_and_requires_distinct_complete_resources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "UNDERCOVER_ITEM_MEMORY_INDEX",
+        "UNDERCOVER_MEMORY_BUCKET",
+        "UNDERCOVER_MEMORY_VECTOR_BUCKET",
+        "UNDERCOVER_MEMORY_INDEX",
+        "UNDERCOVER_MEMORY_ENDPOINT",
+        "UNDERCOVER_MEMORY_DIMENSION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    assert item_config_from_env() is None
+    monkeypatch.setenv("UNDERCOVER_ITEM_MEMORY_INDEX", "items")
+    with pytest.raises(MemoryConfigError):
+        item_config_from_env()
+    for name, value in {
+        "UNDERCOVER_MEMORY_BUCKET": "objects",
+        "UNDERCOVER_MEMORY_VECTOR_BUCKET": "vectors",
+        "UNDERCOVER_MEMORY_INDEX": "summary",
+        "UNDERCOVER_MEMORY_ENDPOINT": "ep",
+        "UNDERCOVER_MEMORY_DIMENSION": "2",
+    }.items():
+        monkeypatch.setenv(name, value)
+    assert item_config_from_env() is not None
+    monkeypatch.setenv("UNDERCOVER_ITEM_MEMORY_INDEX", "summary")
+    with pytest.raises(MemoryConfigError, match="separate"):
+        item_config_from_env()
+
+
+def test_save_keeps_duplicate_occurrences_and_is_idempotent(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item(), item()])
+    memory.save("CUS-1", "CLM-1", [item(), item()])
+    assert len(objects.items) == 3
+    assert len(vectors.items) == 2
+    assert isinstance(vectors, ItemVectors)
+    assert vectors.indexes == ["items", "items"]
+    for vector in vectors.items.values():
+        metadata = vector["metadata"]
+        assert metadata["customer_id"] == "CUS-1"
+        assert metadata["claim_id"] == "CLM-1"
+        assert metadata["category"] == "electronics"
+        assert metadata["amount"] == 99.5
+        assert (
+            json.loads(objects.items[metadata["object_key"]])["description"] == "Camera"
+        )
+
+
+def test_failed_index_does_not_publish_snapshot(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item()])
+    manifest = "customers/CUS-1/items/CLM-1/manifest.json"
+    previous = objects.items[manifest]
+    vectors.fail = True
+    with pytest.raises(ClientError):
+        memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    assert objects.items[manifest] == previous
+    vectors.fail = False
+    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    assert objects.items[manifest] != previous
+
+
+def test_replacing_and_removing_items_cleans_the_previous_snapshot(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item(), item("Laptop")])
+    stale = next(iter(vectors.items.values()))["metadata"].copy()
+    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    assert len(vectors.items) == 1
+    assert len(objects.items) == 2
+    assert memory.verified(stale, "CUS-1", "CLm-other") is None
+    memory.save("CUS-1", "CLM-1", [])
+    assert len(vectors.items) == 0
+    assert len(objects.items) == 1
+
+
+def test_cleanup_failure_is_retryable(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    assert isinstance(vectors, ItemVectors)
+    memory.save("CUS-1", "CLM-1", [item()])
+    vectors.fail_delete = True
+    with pytest.raises(ClientError):
+        memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    assert len(vectors.items) == 2
+    vectors.fail_delete = False
+    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    assert len(vectors.items) == 1
+    assert len(objects.items) == 2
+
+
+def test_verification_rejects_another_customer_and_modified_objects(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item()])
+    metadata = next(iter(vectors.items.values()))["metadata"]
+    assert memory.verified(metadata, "CUS-1", "CLM-1") is None
+    match = memory.verified(metadata, "CUS-1", "CLM-2")
+    assert match is not None
+    assert match.description == "Camera"
+    with pytest.raises(ValueError, match="another customer"):
+        memory.verified(metadata, "CUS-2", "CLM-2")
+    key = metadata["object_key"]
+    obj = json.loads(objects.items[key])
+    obj["amount"] = 1
+    objects.items[key] = json.dumps(obj).encode()
+    with pytest.raises(ValueError, match="does not match"):
+        memory.verified(metadata, "CUS-1", "CLM-2")
+
+
+def test_concurrent_snapshots_cannot_overwrite_the_winner(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item()])
+    objects.before_publish = lambda: memory.save("CUS-1", "CLM-1", [item("Winner")])
+    with pytest.raises(ClientError, match="PreconditionFailed"):
+        memory.save("CUS-1", "CLM-1", [item("Loser")])
+    manifest = json.loads(objects.items["customers/CUS-1/items/CLM-1/manifest.json"])
+    key = f"customers/CUS-1/items/CLM-1/{manifest['version']}/0.json"
+    assert json.loads(objects.items[key])["description"] == "Winner"
+    loser = next(
+        vector["metadata"]
+        for vector in vectors.items.values()
+        if vector["metadata"]["version"] != manifest["version"]
+    )
+    assert memory.verified(loser, "CUS-1", "CLM-2") is None
+
+
+def test_reordered_items_replace_the_old_snapshot(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, _, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item(), item("Laptop")])
+    old = [value["metadata"].copy() for value in vectors.items.values()]
+    memory.save("CUS-1", "CLM-1", [item("Laptop"), item()])
+    assert len(vectors.items) == 2
+    assert all(memory.verified(value, "CUS-1", "CLM-2") is None for value in old)
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), -1])
+def test_invalid_amount_is_rejected(amount: float) -> None:
+    with pytest.raises(ValidationError):
+        item(amount=amount)
+
+
+def test_invalid_embedding_leaves_no_published_manifest(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, _, runtime = item_stores
+    runtime.value = [[0.0, 0.0]]
+    with pytest.raises(ValueError, match="invalid vector"):
+        memory.save("CUS-1", "CLM-1", [item()])
+    assert "customers/CUS-1/items/CLM-1/manifest.json" not in objects.items
