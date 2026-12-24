@@ -1,6 +1,7 @@
 # Plan: customer claimed-item memory
 
-Source: `docs/CUSTOMER_ITEMS_CLAIMED_MEMORY`. Implementation is in progress.
+Source: `docs/CUSTOMER_ITEMS_CLAIMED_MEMORY`. Implementation is complete;
+PostgreSQL and full-suite verification remain limited as noted below.
 
 ## What we are building
 
@@ -257,14 +258,16 @@ Todo:
 
 Success criteria:
 
-- [ ] The two-claim integration test verifies item and summary searches
+- [x] The two-claim integration test verifies item and summary searches
       independently, customer isolation, current-claim exclusion and a
       material item appearing in a stubbed decision rationale.
-- [ ] The handler can distinguish a memory failure from no prior items; any
+- [x] The handler can distinguish a memory failure from no prior items; any
       changed activity UI is checked in light and dark mode.
 - [ ] `npm run check` passes without live services or models; unresolved
-      pre-existing failures are identified rather than hidden.
-- [ ] `docs/STATUS.md` accurately reports the feature, configuration,
+      pre-existing failures are identified rather than hidden. Two existing
+      Playwright assertions expect gross payouts rather than net payouts;
+      the separately run durable suite has the same issue in one assertion.
+- [x] `docs/STATUS.md` accurately reports the feature, configuration,
       historical coverage and verification. No AWS resources are created or
       deleted as part of this work.
 

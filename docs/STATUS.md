@@ -1,6 +1,6 @@
 # Status
 
-## Claimed-item memory plan (in progress)
+## Claimed-item memory plan
 
 The separate item store and a durable post-screening item outbox are implemented
 and tested offline. Screened live claims queue their item snapshots before the
@@ -20,6 +20,15 @@ invocation; these permissions do not replace customer authorization.
 Superseded published snapshots are removed; failed unpublished snapshots may
 leave unreachable objects and vectors and need a future safe cleanup process.
 No live AWS resources have been created or tested for this feature.
+Offline tests cover a two-claim decision, separate summary and item indexes,
+customer isolation, screening, recovery and the handler activity warning.
+Python and TypeScript checks, isolated server/context imports and Cypress
+component tests passed. `npm run check` stopped at two existing Playwright
+assertions expecting gross rather than net payouts ($420 vs $370 and $3,800
+vs $3,750). The separately run durable suite has one matching $3,800 vs
+$3,750 failure. Seven PostgreSQL integration tests were skipped without a
+disposable `POSTGRES_INTEGRATION_TEST_URL`; live AWS/model verification remains
+separate.
 
 Historical claims are **not automatically backfilled**. With the backend
 running and the agent API key, OpenRouter screening credentials, and all memory

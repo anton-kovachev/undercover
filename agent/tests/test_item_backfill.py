@@ -1,15 +1,17 @@
-from typing import cast
+from typing import Any, cast
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 
+from agent import item_backfill
 from agent.api import BackendApi
 from agent.item_backfill import run_batch
 from agent.item_memory import ItemMemory, ItemMemoryConfig
 from agent.item_tasks import save_pending_items
 from agent.memory import MemoryConfig
+from agent.screening import ScreeningOutcome
 from agent.tests.test_item_memory import ConditionalObjects, ItemVectors
 from agent.tests.test_memory import Embeddings
 from agent.tests.test_screening import ScreeningModelStub, ScreeningStub, raw_answer
@@ -151,6 +153,28 @@ def test_backfill_rejects_bad_batch_size(client: TestClient) -> None:
         ).status_code
         == 401
     )
+
+
+def test_backfill_does_not_queue_claim_changed_during_screening(
+    client: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = item_backfill.screen_claim
+
+    def screen_after_change(
+        claim: dict[str, Any], model: BaseChatModel
+    ) -> ScreeningOutcome:
+        db.execute(
+            "UPDATE claims SET story = ? WHERE claim_id = ?",
+            ("Changed after screening started.", claim["claim_id"]),
+        )
+        return original(claim, model)
+
+    monkeypatch.setattr(item_backfill, "screen_claim", screen_after_change)
+    api = BackendApi(cast("httpx.Client", client))
+    progress = run_batch(api, checker([raw_answer(False, "Normal claim.")]), 1)
+    assert progress["failed"] == 1
+    assert progress["queued"] == 0
+    assert api.item_memory_tasks() == []
 
 
 def test_backfill_lease_excludes_concurrent_and_expired_operators(

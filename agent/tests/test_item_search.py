@@ -10,11 +10,12 @@ from agent import graph as graph_module
 from agent.api import BackendApi
 from agent.item_memory import ClaimedItem, ItemMemory, ItemMemoryConfig
 from agent.item_tools import build_item_tools
-from agent.memory import MemoryConfig
+from agent.memory import CustomerMemory, MemoryConfig
 from agent.tests.test_graph import GraphStub, decision_message
 from agent.tests.test_item_capture import screening
 from agent.tests.test_item_memory import ConditionalObjects, ItemVectors
-from agent.tests.test_memory import Embeddings
+from agent.tests.test_memory import Embeddings, Vectors
+from backend.database import Database
 
 
 @pytest.fixture
@@ -138,4 +139,108 @@ def test_search_refusal_is_not_reported_as_empty_history(
     assert "Do not assume" in content
     assert "memory_warning" in [
         event["kind"] for event in api.get_claim("CLM-1001")["events"]
+    ]
+
+
+def test_two_claims_use_separate_memories_and_record_material_evidence(
+    client: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class IndexedVectors:
+        def __init__(self) -> None:
+            self.indexes = {"summary": Vectors(), "items": ItemVectors()}
+
+        def put_vectors(self, **request: Any) -> None:  # noqa: ANN401
+            self.indexes[request["indexName"]].put_vectors(**request)
+
+        def query_vectors(self, **request: Any) -> dict[str, Any]:  # noqa: ANN401
+            return self.indexes[request["indexName"]].query_vectors(**request)
+
+        def delete_vectors(self, **request: Any) -> None:  # noqa: ANN401
+            self.indexes[request["indexName"]].delete_vectors(**request)  # type: ignore[attr-defined]
+
+    objects, vectors, embeddings = ConditionalObjects(), IndexedVectors(), Embeddings()
+    config = MemoryConfig("objects", "vectors", "summary", "ep", 2)
+    summaries = CustomerMemory(config, objects, vectors, embeddings)
+    items = ItemMemory(ItemMemoryConfig(config, "items"), objects, vectors, embeddings)
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setenv("UNDERCOVER_MEMORY_BUCKET", "objects")
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda: summaries)
+    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: items)
+    api = BackendApi(cast("httpx.Client", client))
+    customer = str(api.get_claim("CLM-1001")["customer_id"])
+    db.execute(
+        "UPDATE claims SET customer_id = ?, items = ? WHERE claim_id = ?",
+        (
+            customer,
+            json.dumps(
+                [
+                    {
+                        "description": "Blue camera",
+                        "category": "electronics",
+                        "amount": 400,
+                    }
+                ]
+            ),
+            "CLM-1001",
+        ),
+    )
+    db.execute(
+        "UPDATE claims SET customer_id = ?, items = ? WHERE claim_id = ?",
+        (
+            customer,
+            json.dumps(
+                [
+                    {
+                        "description": "Current camera",
+                        "category": "electronics",
+                        "amount": 500,
+                    }
+                ]
+            ),
+            "CLM-1002",
+        ),
+    )
+    items.save(
+        "CUS-other",
+        "CLM-other",
+        [ClaimedItem(description="Private camera", category="electronics", amount=400)],
+    )
+    seen: list[Any] = []
+
+    def invoke(_self: Any, messages: Any, **_kwargs: Any) -> Any:  # noqa: ANN401
+        seen.append(messages)
+        claim_id = "CLM-1001" if len(seen) == 1 else "CLM-1002"
+        result = decision_message(claim_id, 0, "decline")
+        if claim_id == "CLM-1002":
+            result.tool_calls[0]["args"]["reason"] = (
+                "The earlier Blue camera on CLM-1001 is relevant to this claim."
+            )
+        return result
+
+    monkeypatch.setattr(GraphStub, "invoke", invoke)
+    for number in ("1001", "1002"):
+        claim_id = f"CLM-{number}"
+        api.start_claim(claim_id)
+        graph_module.run_durable(
+            api,
+            claim_id,
+            f"two-memories-{number}",
+            GraphStub(messages=iter([])),
+            screening_llm=screening(False),
+        )
+    content = "\n".join(
+        str(message.content) for message in seen[1] if isinstance(message, HumanMessage)
+    )
+    assert "Blue camera" in content
+    assert "CLM-1001" in content
+    assert "Private camera" not in content
+    assert "Current camera" not in content
+    assert "Blue camera" in api.get_claim("CLM-1002")["reason"]
+    prior = summaries.search(customer, "claim", exclude_claim="CLM-1002")
+    assert len(prior) == 1
+    assert "CLM-1001" in prior[0]
+    assert "Blue camera" not in prior[0]
+    matches = items.search(customer, "camera", "CLM-1002").matches
+    assert [(match.claim_id, match.description) for match in matches] == [
+        ("CLM-1001", "Blue camera")
     ]
