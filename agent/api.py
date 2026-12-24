@@ -283,6 +283,29 @@ class BackendApi:
         """List the pending customer-memory writes."""
         return self._request("GET", "/api/memory-tasks")
 
+    def queue_item_memory(self, claim_id: str, fingerprint: str) -> JsonObject | None:
+        """Queue this screened claim's item snapshot."""
+        return self._request(
+            "POST",
+            f"/api/item-memory-tasks/{claim_id}/queue",
+            {"fingerprint": fingerprint},
+        )
+
+    def item_memory_tasks(self) -> list[JsonObject]:
+        """List the pending item-memory snapshots."""
+        return self._request("GET", "/api/item-memory-tasks")
+
+    def finish_item_memory(
+        self, claim_id: str, revision: int, error: str | None = None
+    ) -> JsonObject:
+        """Acknowledge one snapshot revision, or leave it pending."""
+        status = "failed" if error else "done"
+        return self._request(
+            "POST",
+            f"/api/item-memory-tasks/{claim_id}/{revision}/{status}",
+            {"error": error} if error else None,
+        )
+
     def finish_memory_task(self, task_id: str, error: str | None = None) -> JsonObject:
         """Mark a memory write saved, or keep it pending with its error."""
         path = f"/api/memory-tasks/{task_id}/{'failed' if error else 'done'}"

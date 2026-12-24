@@ -43,6 +43,17 @@ CREATE TABLE IF NOT EXISTS memory_tasks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS item_memory_tasks (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    customer_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 SCHEMA = (
@@ -636,6 +647,11 @@ CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 
 class Database:
     """A SQLite connection guarded by a lock, or a bounded PostgreSQL pool."""
+
+    @property
+    def is_postgres(self) -> bool:
+        """Return whether this connection uses PostgreSQL."""
+        return self._postgres
 
     def __init__(self, path: str, durable: bool = False) -> None:
         self.durable = durable

@@ -196,6 +196,11 @@ def test_verification_rejects_another_customer_and_modified_objects(
     objects.items[key] = json.dumps(obj).encode()
     with pytest.raises(ValueError, match="does not match"):
         memory.verified(metadata, "CUS-1", "CLM-2")
+    obj["amount"] = metadata["amount"]
+    obj["description"] = "Changed after indexing"
+    objects.items[key] = json.dumps(obj).encode()
+    with pytest.raises(ValueError, match="indexed version"):
+        memory.verified(metadata, "CUS-1", "CLM-2")
 
 
 def test_concurrent_snapshots_cannot_overwrite_the_winner(
@@ -226,6 +231,20 @@ def test_reordered_items_replace_the_old_snapshot(
     memory.save("CUS-1", "CLM-1", [item("Laptop"), item()])
     assert len(vectors.items) == 2
     assert all(memory.verified(value, "CUS-1", "CLM-2") is None for value in old)
+
+
+def test_older_revision_cannot_replace_a_newer_snapshot(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, objects, _, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item("New")], revision=2)
+    memory.save("CUS-1", "CLM-1", [item("Old")], revision=1)
+    manifest = json.loads(objects.items["customers/CUS-1/items/CLM-1/manifest.json"])
+    key = f"customers/CUS-1/items/CLM-1/{manifest['version']}/0.json"
+    assert manifest["revision"] == 2
+    assert json.loads(objects.items[key])["description"] == "New"
+    with pytest.raises(ValueError, match="cannot be changed"):
+        memory.save("CUS-1", "CLM-1", [item("Other")], revision=2)
 
 
 @pytest.mark.parametrize("amount", [float("nan"), float("inf"), -1])

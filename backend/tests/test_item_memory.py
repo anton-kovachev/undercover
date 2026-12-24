@@ -1,0 +1,117 @@
+import json
+
+from fastapi.testclient import TestClient
+from httpx2 import Response
+
+from backend.database import Database
+from backend.item_memory import ItemMemoryRepository, screening_fingerprint
+
+
+def queue(client: TestClient, claim_id: str) -> Response:
+    claim = client.get(f"/api/claims/{claim_id}").json()
+    return client.post(
+        f"/api/item-memory-tasks/{claim_id}/queue",
+        json={"fingerprint": screening_fingerprint(claim)},
+    )
+
+
+def test_queue_is_idempotent_and_preserves_a_newer_revision(
+    client: TestClient, db: Database
+) -> None:
+    first = queue(client, "CLM-1001")
+    assert first.status_code == 200
+    snapshot = first.json()
+    assert snapshot["customer_id"] == "CUS-3001"
+    assert snapshot["revision"] == 1
+    assert snapshot["items"]
+    assert queue(client, "CLM-1001").json() == snapshot
+    db.execute(
+        "UPDATE claims SET items = ? WHERE claim_id = ?",
+        (
+            json.dumps([{"description": "Bag", "category": "luggage", "amount": 30}]),
+            "CLM-1001",
+        ),
+    )
+    updated = queue(client, "CLM-1001").json()
+    assert updated["revision"] == 2
+    assert client.post("/api/item-memory-tasks/CLM-1001/1/done").status_code == 409
+    assert client.get("/api/item-memory-tasks").json()[0]["revision"] == 2
+    assert client.post("/api/item-memory-tasks/CLM-1001/2/done").status_code == 200
+    assert client.get("/api/item-memory-tasks").json() == []
+    assert queue(client, "CLM-1001").json()["status"] == "done"
+
+
+def test_empty_item_changes_are_queued_but_initially_empty_claims_are_not(
+    client: TestClient, db: Database
+) -> None:
+    db.execute("UPDATE claims SET items = '[]' WHERE claim_id = ?", ("CLM-1002",))
+    assert queue(client, "CLM-1002").json() is None
+    queue(client, "CLM-1001")
+    db.execute("UPDATE claims SET items = '[]' WHERE claim_id = ?", ("CLM-1001",))
+    task = queue(client, "CLM-1001").json()
+    assert task["revision"] == 2
+    assert task["items"] == []
+
+
+def test_failed_task_remains_pending_and_reset_does_not_remove_it(
+    client: TestClient, db: Database
+) -> None:
+    task = queue(client, "CLM-1001").json()
+    response = client.post(
+        "/api/item-memory-tasks/CLM-1001/1/failed", json={"error": "unavailable"}
+    )
+    assert response.status_code == 200
+    pending = ItemMemoryRepository(db).pending()
+    assert pending[0].last_error == "unavailable"
+    assert pending[0].attempts == 1
+    assert client.post("/api/claims/CLM-1001/start").status_code == 200
+    assert client.post("/api/claims/CLM-1001/reset").status_code == 200
+    saved = ItemMemoryRepository(db).get("CLM-1001")
+    assert saved is not None
+    assert saved.revision == task["revision"]
+
+
+def test_unknown_claim_and_missing_agent_key_are_rejected(client: TestClient) -> None:
+    assert (
+        client.post(
+            "/api/item-memory-tasks/not-found/queue",
+            json={"fingerprint": "0" * 64},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get("/api/item-memory-tasks", headers={"X-API-Key": ""}).status_code
+        == 401
+    )
+
+
+def test_changed_claim_cannot_queue_the_previously_screened_snapshot(
+    client: TestClient, db: Database
+) -> None:
+    claim = client.get("/api/claims/CLM-1001").json()
+    fingerprint = screening_fingerprint(claim)
+    db.execute(
+        "UPDATE claims SET story = ? WHERE claim_id = ?",
+        ("Changed after screening", "CLM-1001"),
+    )
+    response = client.post(
+        "/api/item-memory-tasks/CLM-1001/queue", json={"fingerprint": fingerprint}
+    )
+    assert response.status_code == 409
+    assert client.get("/api/item-memory-tasks").json() == []
+
+
+def test_evaluation_copy_cannot_be_queued(client: TestClient, db: Database) -> None:
+    db.execute(
+        "INSERT INTO evaluations "
+        "(evaluation_id, set_label, concurrency, model, reasoning_effort, "
+        "status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("EVAL-1", "evaluation", 1, "test-model", "low", "planned", "created"),
+    )
+    db.execute(
+        "INSERT INTO evaluation_claims "
+        "(evaluation_id, copy_claim_id, source_claim_id) VALUES (?, ?, ?)",
+        ("EVAL-1", "CLM-1002", "CLM-1001"),
+    )
+    assert queue(client, "CLM-1002").status_code == 404
+    assert client.get("/api/item-memory-tasks").json() == []

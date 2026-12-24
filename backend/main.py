@@ -30,6 +30,7 @@ from backend.routes import (
     evaluations,
     harness,
     improvement,
+    item_memory,
     memory,
     reference,
     usage,
@@ -119,6 +120,7 @@ def create_app(  # noqa: C901, PLR0915
     app.include_router(reference.router)
     app.include_router(workflow.router)
     app.include_router(memory.router)
+    app.include_router(item_memory.router)
     app.include_router(agent.bulk_router)
     app.include_router(agent.router)
     app.include_router(usage.router)

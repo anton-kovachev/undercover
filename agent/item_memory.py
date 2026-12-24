@@ -124,6 +124,26 @@ class ItemMemory:
         for key in keys:
             self.s3.delete_object(Bucket=self.config.memory.object_bucket, Key=key)
 
+    @staticmethod
+    def _item_match(metadata: dict[str, Any], record: object) -> ItemMatch:
+        if not isinstance(record, dict) or any(
+            record.get(field) != metadata.get(field)
+            for field in (
+                "customer_id",
+                "claim_id",
+                "position",
+                "version",
+                "category",
+                "amount",
+            )
+        ):
+            raise ValueError("Item object does not match vector metadata.")
+        if metadata.get("record_hash") != _digest(_encoded(record).decode("utf-8")):
+            raise ValueError("Item object does not match its indexed version.")
+        return ItemMatch.model_validate(
+            {field: record.get(field) for field in ItemMatch.model_fields}
+        )
+
     def verified(
         self, metadata: dict[str, Any], customer_id: str, exclude_claim: str
     ) -> ItemMatch | None:
@@ -168,24 +188,31 @@ class ItemMemory:
             if error.response["Error"]["Code"] in NOT_FOUND:
                 return None
             raise
-        record = json.loads(response["Body"].read())
-        if not isinstance(record, dict) or any(
-            record.get(field) != metadata.get(field)
-            for field in (
-                "customer_id",
-                "claim_id",
-                "position",
-                "version",
-                "category",
-                "amount",
-            )
-        ):
-            raise ValueError("Item object does not match vector metadata.")
-        return ItemMatch.model_validate(
-            {field: record.get(field) for field in ItemMatch.model_fields}
-        )
+        return self._item_match(metadata, json.loads(response["Body"].read()))
 
-    def save(self, customer_id: str, claim_id: str, items: list[ClaimedItem]) -> None:
+    @staticmethod
+    def _existing_snapshot(
+        previous: dict[str, Any], revision: int | None, content_hash: str
+    ) -> bool:
+        current_revision = previous.get("revision")
+        if revision is not None and isinstance(current_revision, int):
+            if current_revision > revision:
+                return True
+            if (
+                current_revision == revision
+                and previous.get("content_hash") != content_hash
+            ):
+                raise ValueError("An item snapshot revision cannot be changed.")
+        return previous.get("content_hash") == content_hash
+
+    def save(
+        self,
+        customer_id: str,
+        claim_id: str,
+        items: list[ClaimedItem],
+        *,
+        revision: int | None = None,
+    ) -> None:
         """Save every occurrence and publish the snapshot only after indexing."""
         prefix = self.prefix(customer_id, claim_id)
         data = [item.model_dump(mode="json") for item in items]
@@ -201,7 +228,24 @@ class ItemMemory:
             ):
                 raise ValueError("Item memory manifest does not match the claim.")
             self._remove_retired(prefix, previous)
-            if previous.get("content_hash") == content_hash:
+            if self._existing_snapshot(previous, revision, content_hash):
+                current_revision = previous.get("revision")
+                if (
+                    revision is not None
+                    and revision != current_revision
+                    and not (
+                        isinstance(current_revision, int)
+                        and current_revision > revision
+                    )
+                ):
+                    previous["revision"] = revision
+                    self.s3.put_object(
+                        Bucket=self.config.memory.object_bucket,
+                        Key=manifest_key,
+                        Body=_encoded(previous),
+                        ContentType="application/json",
+                        IfMatch=etag,
+                    )
                 return
 
         version = uuid.uuid4().hex
@@ -240,6 +284,7 @@ class ItemMemory:
                             "position": position,
                             "object_key": key,
                             "version": version,
+                            "record_hash": _digest(_encoded(record).decode("utf-8")),
                         },
                     }
                 ],
@@ -252,6 +297,8 @@ class ItemMemory:
             "content_hash": content_hash,
             "count": len(items),
         }
+        if revision is not None:
+            manifest["revision"] = revision
         if previous is not None:
             manifest["retired"] = {
                 "version": previous["version"],
@@ -265,3 +312,19 @@ class ItemMemory:
             **condition,
         )
         self._remove_retired(prefix, manifest)
+
+
+def item_memory_from_env() -> ItemMemory | None:
+    """Build the separately configured item store, or leave it disabled."""
+    config = item_config_from_env()
+    if config is None:
+        return None
+    import boto3  # noqa: PLC0415
+
+    session = boto3.Session(region_name=os.getenv("AWS_REGION", "us-east-1"))
+    return ItemMemory(
+        config,
+        session.client("s3"),
+        session.client("s3vectors"),
+        session.client("sagemaker-runtime"),
+    )

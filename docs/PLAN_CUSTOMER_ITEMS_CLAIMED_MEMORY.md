@@ -145,12 +145,12 @@ Todo:
 
 Success criteria:
 
-- [ ] Stubbed graph tests show capture for an approval, decline, ordinary
+- [x] Stubbed graph tests show capture for an approval, decline, ordinary
       referral, sign-off wait and an error after screening; a claim without
       items produces no vectors.
-- [ ] Security referrals, screening errors, missing screening and evaluation
+- [x] Security referrals, screening errors, missing screening and evaluation
       copies enqueue and save no items, including after reconciliation.
-- [ ] A failure between object write and vector indexing leaves item work
+- [x] A failure between object write and vector indexing leaves item work
       pending; reconciliation completes it exactly once without repeating
       the decision or payment. Existing summary tasks still drain separately.
 - [ ] Resume, retry, reset and duplicate submission tests preserve correct

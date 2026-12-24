@@ -26,6 +26,7 @@ from agent.graph import run_durable
 from agent.screening import Screening, ScreeningOutcome
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.database import Database
+from backend.item_memory import ItemMemoryRepository, screening_fingerprint
 from backend.main import create_app
 from backend.seed import seed
 from backend.settings import DATA_DIR, Environment, Settings
@@ -125,6 +126,22 @@ def test_a_durable_dispatch_status_round_trips_through_postgres(
     claim = claims.get("CLM-1001")
     assert claim is not None
     assert claim.dispatch_status == "failed"
+
+
+def test_item_memory_tasks_round_trip_through_postgres(postgres_db: Database) -> None:
+    claims = ClaimRepository(
+        postgres_db, EventRepository(postgres_db), SourceRepository(postgres_db)
+    )
+    claim = claims.get("CLM-1001")
+    assert claim is not None
+    tasks = ItemMemoryRepository(postgres_db)
+    task = tasks.queue(
+        claim.claim_id, screening_fingerprint(claim.model_dump(mode="json"))
+    )
+    assert task is not None
+    assert task.items == claim.items
+    assert tasks.finish(task.claim_id, task.revision, None)
+    assert not tasks.finish(task.claim_id, task.revision + 1, None)
 
 
 def test_a_postgres_checkpointer_can_be_built_and_reused(

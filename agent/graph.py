@@ -17,7 +17,8 @@ from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
 from agent.context import Route, ToolRefusal
-from agent.item_memory import item_config_from_env
+from agent.item_memory import item_memory_from_env
+from agent.item_tasks import save_item_task
 from agent.memory import memory_from_env, save_pending
 from agent.middleware import MAX_REASONING_CHARACTERS, clip, reasoning
 from agent.screening import (
@@ -26,6 +27,7 @@ from agent.screening import (
 )
 from agent.tools import build_durable_tools
 from agent.tracing import start_trace
+from backend.item_memory import screening_fingerprint
 from backend.pg_pool import get_pool
 
 MODEL_CALL_LIMIT = 30
@@ -114,8 +116,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
 ) -> Any:
     """Build a durable claim graph for one backend client."""
     route = Route()
-    if not evaluation_id:
-        item_config_from_env()
+    item_memory = None if evaluation_id else item_memory_from_env()
     memory = None if evaluation_id else memory_from_env()
     tools = build_durable_tools(api, claim_id, route, memory)
     model_with_tools = llm.bind_tools(tools)
@@ -174,6 +175,20 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
             "security_screening",
             "No hidden instruction was found.",
         )
+        if item_memory is not None:
+            task = api.queue_item_memory(
+                state["claim_id"], screening_fingerprint(claim)
+            )
+            if task is not None:
+                warning = save_item_task(api, item_memory, task)
+                if warning:
+                    _record_activity(
+                        api,
+                        state["claim_id"],
+                        run_id,
+                        "memory_warning",
+                        clip(warning),
+                    )
         return {"screened": True}
 
     def agent(state: ClaimState) -> dict[str, object]:
