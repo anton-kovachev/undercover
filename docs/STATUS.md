@@ -5,9 +5,11 @@
 The separate item store and a durable post-screening item outbox are implemented
 and tested offline. Screened live claims queue their item snapshots before the
 decision; a failed write stays pending for `uv run -m agent.reconcile`.
-Screened-out, unchecked and evaluation claims do not queue items. Search and
-historical backfill are not yet implemented, so this is not yet a usable memory
-feature. PostgreSQL integration requires a disposable test URL.
+Screened-out, unchecked and evaluation claims do not queue or search items.
+The claim graph retrieves earlier items for the same customer before the model
+decides, with customer-bound follow-up search tools. Searches are approximate;
+category and claimed-amount bounds are checked separately. Historical backfill
+is not yet implemented. PostgreSQL integration requires a disposable test URL.
 `UNDERCOVER_ITEM_MEMORY_INDEX`
 selects a separate existing S3 Vectors index and requires all five existing
 `UNDERCOVER_MEMORY_*` settings. The item index must use the same embedding

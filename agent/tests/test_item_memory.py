@@ -11,6 +11,7 @@ from agent.item_memory import (
     ClaimedItem,
     ItemMemory,
     ItemMemoryConfig,
+    ItemSearchOptions,
     item_config_from_env,
 )
 from agent.memory import MemoryConfig, MemoryConfigError
@@ -55,6 +56,7 @@ class ItemVectors(Vectors):
         super().__init__()
         self.indexes: list[str] = []
         self.fail_delete = False
+        self.queries: list[dict[str, Any]] = []
 
     def put_vectors(self, **request: Any) -> None:  # noqa: ANN401
         self.indexes.append(request["indexName"])
@@ -66,10 +68,46 @@ class ItemVectors(Vectors):
         for key in request["keys"]:
             self.items.pop(key, None)
 
+    def query_vectors(self, **request: Any) -> dict[str, Any]:  # noqa: ANN401
+        self.queries.append(request)
+        conditions = request["filter"]["$and"]
+        matches = list(self.items.values())
+        for condition in conditions:
+            for key, wanted in condition.items():
+                if isinstance(wanted, dict):
+                    matches = [
+                        entry
+                        for entry in matches
+                        if all(
+                            entry["metadata"][key] >= value
+                            if operator == "$gte"
+                            else entry["metadata"][key] <= value
+                            for operator, value in wanted.items()
+                        )
+                    ]
+                else:
+                    matches = [
+                        entry for entry in matches if entry["metadata"][key] == wanted
+                    ]
+        return {"vectors": matches[: request["topK"]]}
+
+
+class RecordedEmbeddings(Embeddings):
+    def __init__(self) -> None:
+        self.inputs: list[str] = []
+
+    def invoke_endpoint(self, **request: Any) -> dict[str, Any]:  # noqa: ANN401
+        self.inputs.append(json.loads(request["Body"])["inputs"])
+        return super().invoke_endpoint(**request)
+
 
 @pytest.fixture
 def item_stores() -> tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings]:
-    objects, vectors, runtime = ConditionalObjects(), ItemVectors(), Embeddings()
+    objects, vectors, runtime = (
+        ConditionalObjects(),
+        ItemVectors(),
+        RecordedEmbeddings(),
+    )
     config = ItemMemoryConfig(
         MemoryConfig("objects", "vectors", "summary", "ep", 2), "items"
     )
@@ -245,6 +283,84 @@ def test_older_revision_cannot_replace_a_newer_snapshot(
     assert json.loads(objects.items[key])["description"] == "New"
     with pytest.raises(ValueError, match="cannot be changed"):
         memory.save("CUS-1", "CLM-1", [item("Other")], revision=2)
+
+
+def test_search_filters_by_customer_category_amount_and_excludes_current_claim(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, _, vectors, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item("Camera", 100), item("Laptop", 900)])
+    memory.save("CUS-1", "CLM-2", [item("Current camera", 100)])
+    memory.save("CUS-2", "CLM-3", [item("Other camera", 100)])
+    result = memory.search(
+        "CUS-1",
+        "camera",
+        "CLM-2",
+        ItemSearchOptions(category="electronics", minimum=100, maximum=100),
+    )
+    assert [match.description for match in result.matches] == ["Camera"]
+    assert result.matches[0].claim_id == "CLM-1"
+    assert result.approximate
+    assert not result.truncated
+    assert isinstance(vectors, ItemVectors)
+    assert vectors.queries[-1]["indexName"] == "items"
+    assert vectors.queries[-1]["filter"] == {
+        "$and": [
+            {"customer_id": "CUS-1"},
+            {"amount": {"$gte": 100, "$lte": 100}},
+            {"category": "electronics"},
+        ]
+    }
+
+
+def test_search_embeds_product_name_and_type_queries(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, _, _, runtime = item_stores
+    memory.save("CUS-1", "CLM-1", [item("Canon camera")])
+    memory.search("CUS-1", "Canon", "CLM-2")
+    memory.search("CUS-1", "camera", "CLM-2")
+    assert isinstance(runtime, RecordedEmbeddings)
+    assert runtime.inputs[-2:] == ["Canon", "camera"]
+
+
+def test_vector_search_never_trusts_another_customers_results(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    memory, _, vectors, _ = item_stores
+    memory.save("CUS-2", "CLM-2", [item("Private camera")])
+    forged = list(vectors.items.values())
+    monkeypatch.setattr(vectors, "query_vectors", lambda **_kwargs: {"vectors": forged})
+    with pytest.raises(ValueError, match="another customer"):
+        memory.search("CUS-1", "camera", "CLM-1")
+
+
+def test_search_keeps_duplicate_occurrences_and_reports_limits(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, _, _, _ = item_stores
+    memory.save("CUS-1", "CLM-1", [item(), item()])
+    result = memory.search("CUS-1", "camera", "CLM-2", ItemSearchOptions(limit=1))
+    assert len(result.matches) == 1
+    assert result.truncated
+    result = memory.search("CUS-1", "camera", "CLM-2", ItemSearchOptions(limit=2))
+    assert [match.position for match in result.matches] == [0, 1]
+
+
+@pytest.mark.parametrize(("minimum", "maximum"), [(-1, 10), (10, 5), (0, float("inf"))])
+def test_search_rejects_invalid_amount_ranges(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+    minimum: float,
+    maximum: float,
+) -> None:
+    with pytest.raises(ValueError, match="valid amount range"):
+        item_stores[0].search(
+            "CUS-1",
+            "camera",
+            "CLM-2",
+            ItemSearchOptions(minimum=minimum, maximum=maximum),
+        )
 
 
 @pytest.mark.parametrize("amount", [float("nan"), float("inf"), -1])

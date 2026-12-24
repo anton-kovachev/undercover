@@ -10,6 +10,8 @@ from langchain_core.tools import BaseTool, tool
 
 from agent.api import BackendApi
 from agent.context import Lookup, Route
+from agent.item_memory import ItemMemory
+from agent.item_tools import build_item_tools
 from agent.memory import CustomerMemory
 
 AGENT_MAKER = "UnderCover Agent"
@@ -399,6 +401,7 @@ def build_durable_tools(
     claim_id: str | None = None,
     route: Route | None = None,
     memory: CustomerMemory | None = None,
+    item_memory: ItemMemory | None = None,
 ) -> list[BaseTool]:
     """Build claim tools without exposing direct payment to the model."""
 
@@ -419,6 +422,7 @@ def build_durable_tools(
     return [
         *build_read_tools(api, claim_id, route),
         *([build_memory_tool(api, claim_id, memory)] if memory else []),
+        *(build_item_tools(api, claim_id, item_memory) if item_memory else []),
         submit_decision,
     ]
 

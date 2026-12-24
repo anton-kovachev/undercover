@@ -21,6 +21,9 @@ from agent.memory import (
 )
 
 ITEM_INDEX = "UNDERCOVER_ITEM_MEMORY_INDEX"
+SEARCH_LIMIT = 20
+SEARCH_TOP_K = 100
+SEARCH_MAX_PAGES = 3
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,65 @@ class ItemMatch(ClaimedItem):
 
     claim_id: str
     position: int
+
+
+class ItemSearchResult(BaseModel):
+    """Bounded approximate matches; even an untruncated search may miss items."""
+
+    matches: list[ItemMatch]
+    approximate: bool = True
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class ItemSearchOptions:
+    """Optional category, claimed-amount and result bounds."""
+
+    category: str = ""
+    minimum: float | None = None
+    maximum: float | None = None
+    limit: int = 5
+
+    def __post_init__(self) -> None:
+        if (
+            (
+                self.minimum is not None
+                and (not math.isfinite(self.minimum) or self.minimum < 0)
+            )
+            or (
+                self.maximum is not None
+                and (not math.isfinite(self.maximum) or self.maximum < 0)
+            )
+            or (
+                self.minimum is not None
+                and self.maximum is not None
+                and self.maximum < self.minimum
+            )
+            or not 1 <= self.limit <= SEARCH_LIMIT
+        ):
+            raise ValueError("A valid amount range and result limit are required.")
+
+    def filters(self, customer_id: str) -> list[dict[str, Any]]:
+        """Build the metadata constraints for the vector query."""
+        filters: list[dict[str, Any]] = [{"customer_id": customer_id}]
+        amount: dict[str, float] = {}
+        if self.minimum is not None:
+            amount["$gte"] = self.minimum
+        if self.maximum is not None:
+            amount["$lte"] = self.maximum
+        if amount:
+            filters.append({"amount": amount})
+        if self.category:
+            filters.append({"category": self.category})
+        return filters
+
+    def accepts(self, match: ItemMatch) -> bool:
+        """Check returned results against the requested constraints."""
+        return not (
+            (self.category and match.category != self.category)
+            or (self.minimum is not None and match.amount < self.minimum)
+            or (self.maximum is not None and match.amount > self.maximum)
+        )
 
 
 def _encoded(value: object) -> bytes:
@@ -189,6 +251,67 @@ class ItemMemory:
                 return None
             raise
         return self._item_match(metadata, json.loads(response["Body"].read()))
+
+    def search(
+        self,
+        customer_id: str,
+        query: str,
+        exclude_claim: str,
+        options: ItemSearchOptions | None = None,
+    ) -> ItemSearchResult:
+        """Find bounded, verified item matches for one customer."""
+        _identifier(customer_id)
+        _identifier(exclude_claim)
+        if not query.strip():
+            raise ValueError("A search query is required.")
+        options = options or ItemSearchOptions()
+        request: dict[str, Any] = {
+            "vectorBucketName": self.config.memory.vector_bucket,
+            "indexName": self.config.index,
+            "topK": SEARCH_TOP_K,
+            "queryVector": {"float32": self.embedding.embed(query)},
+            "filter": {"$and": options.filters(customer_id)},
+            "returnMetadata": True,
+        }
+        return self._search_results(request, customer_id, exclude_claim, options)
+
+    def _search_results(
+        self,
+        request: dict[str, Any],
+        customer_id: str,
+        exclude_claim: str,
+        options: ItemSearchOptions,
+    ) -> ItemSearchResult:
+        matches: list[ItemMatch] = []
+        seen: set[tuple[str, int]] = set()
+        truncated = False
+        for _ in range(SEARCH_MAX_PAGES):
+            response = self.vectors.query_vectors(**request)
+            vectors = response.get("vectors", [])
+            for vector in vectors:
+                match = self.verified(
+                    vector.get("metadata", {}), customer_id, exclude_claim
+                )
+                if match is None:
+                    continue
+                if not options.accepts(match):
+                    raise ValueError("Item vector does not match the query filters.")
+                identity = (match.claim_id, match.position)
+                if identity not in seen:
+                    seen.add(identity)
+                    matches.append(match)
+                    if len(matches) > options.limit:
+                        return ItemSearchResult(
+                            matches=matches[: options.limit], truncated=True
+                        )
+            token = response.get("nextToken")
+            if not token:
+                truncated = len(vectors) >= SEARCH_TOP_K
+                break
+            request["nextToken"] = token
+        else:
+            truncated = True
+        return ItemSearchResult(matches=matches, truncated=truncated)
 
     @staticmethod
     def _existing_snapshot(

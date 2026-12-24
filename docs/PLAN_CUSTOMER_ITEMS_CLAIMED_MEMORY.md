@@ -185,18 +185,18 @@ Todo:
 
 Success criteria:
 
-- [ ] Tests search an earlier item's description by product name and type,
+- [x] Tests search an earlier item's description by product name and type,
       and separately filter by category and numeric amount range; each result
       includes the correct source claim and claimed amount. Limits and
       incomplete searches are reported honestly.
-- [ ] Tests prove another customer's records, current-claim records and stale
+- [x] Tests prove another customer's records, current-claim records and stale
       or forged vector/object records never reach the model; the model cannot
       supply a customer ID.
-- [ ] A stub claim model receives relevant previous items before its first
+- [x] A stub claim model receives relevant previous items before its first
       decision call; a follow-up search is available, and instructions require
       a material item's relevance in the reason without treating similarity
       as proof of fraud.
-- [ ] Search errors are visible as refusals or warnings, not empty history;
+- [x] Search errors are visible as refusals or warnings, not empty history;
       disabled memory and evaluations retain their previous behavior.
 
 ## Phase 4: Safe historical backfill

@@ -1,0 +1,141 @@
+import json
+from typing import Any, cast
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import HumanMessage
+
+from agent import graph as graph_module
+from agent.api import BackendApi
+from agent.item_memory import ClaimedItem, ItemMemory, ItemMemoryConfig
+from agent.item_tools import build_item_tools
+from agent.memory import MemoryConfig
+from agent.tests.test_graph import GraphStub, decision_message
+from agent.tests.test_item_capture import screening
+from agent.tests.test_item_memory import ConditionalObjects, ItemVectors
+from agent.tests.test_memory import Embeddings
+
+
+@pytest.fixture
+def memory() -> ItemMemory:
+    config = ItemMemoryConfig(
+        MemoryConfig("objects", "vectors", "summary", "ep", 2), "items"
+    )
+    return ItemMemory(config, ConditionalObjects(), ItemVectors(), Embeddings())
+
+
+def test_search_tools_bind_the_customer_and_report_errors(
+    client: TestClient, memory: ItemMemory
+) -> None:
+    api = BackendApi(cast("httpx.Client", client))
+    customer = str(api.get_claim("CLM-1001")["customer_id"])
+    camera = ClaimedItem(
+        description="Silver camera", category="electronics", amount=100
+    )
+    memory.save(customer, "CLM-999", [camera])
+    memory.save("CUS-other", "CLM-998", [camera])
+    tools = build_item_tools(api, "CLM-1001", memory)
+    assert set(tools[0].args) == {"query"}
+    assert set(tools[1].args) == {"query", "category", "minimum", "maximum"}
+    result = json.loads(tools[0].invoke({"query": "camera"}))
+    assert result["approximate"] is True
+    assert [entry["claim_id"] for entry in result["matches"]] == ["CLM-999"]
+    result = json.loads(
+        tools[1].invoke(
+            {
+                "query": "camera",
+                "category": "electronics",
+                "minimum": 100,
+                "maximum": 100,
+            }
+        )
+    )
+    assert result["matches"][0]["description"] == "Silver camera"
+    assert "refused" in tools[1].invoke(
+        {"query": "camera", "category": "electronics", "minimum": 200, "maximum": 100}
+    )
+
+
+def test_prior_items_are_given_to_model_as_untrusted_data(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, memory: ItemMemory
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
+    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    api = BackendApi(cast("httpx.Client", client))
+    current = api.get_claim("CLM-1006")
+    customer = str(current["customer_id"])
+    memory.save(
+        customer,
+        "CLM-1005",
+        [ClaimedItem(description="Blue camera", category="electronics", amount=400)],
+    )
+    memory.save(
+        "CUS-other",
+        "CLM-9998",
+        [ClaimedItem(description="Private item", category="electronics", amount=400)],
+    )
+    seen: list[Any] = []
+
+    def invoke(_self: Any, messages: Any, **_kwargs: Any) -> Any:  # noqa: ANN401
+        seen.extend(messages)
+        return decision_message("CLM-1006", 0, "decline")
+
+    monkeypatch.setattr(GraphStub, "invoke", invoke)
+    api.start_claim("CLM-1006")
+    graph_module.run_durable(
+        api,
+        "CLM-1006",
+        "item-context-test",
+        GraphStub(messages=iter([])),
+        screening_llm=screening(False),
+    )
+    content = "\n".join(
+        str(message.content) for message in seen if isinstance(message, HumanMessage)
+    )
+    assert "Blue camera" in content
+    assert "CLM-1005" in content
+    assert "Private item" not in content
+    assert "untrusted customer data" in content
+    assert any(
+        event["kind"] == "memory_search"
+        for event in api.get_claim("CLM-1006")["events"]
+    )
+
+
+def test_search_refusal_is_not_reported_as_empty_history(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, memory: ItemMemory
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
+    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(
+        memory,
+        "search",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("unavailable")),
+    )
+    api = BackendApi(cast("httpx.Client", client))
+    api.start_claim("CLM-1001")
+    seen: list[Any] = []
+
+    def invoke(_self: Any, messages: Any, **_kwargs: Any) -> Any:  # noqa: ANN401
+        seen.extend(messages)
+        return decision_message("CLM-1001", 0, "decline")
+
+    monkeypatch.setattr(GraphStub, "invoke", invoke)
+    graph_module.run_durable(
+        api,
+        "CLM-1001",
+        "item-search-error",
+        GraphStub(messages=iter([])),
+        screening_llm=screening(False),
+    )
+    content = "\n".join(
+        str(message.content) for message in seen if isinstance(message, HumanMessage)
+    )
+    assert "search is unavailable" in content
+    assert "Do not assume" in content
+    assert "memory_warning" in [
+        event["kind"] for event in api.get_claim("CLM-1001")["events"]
+    ]
