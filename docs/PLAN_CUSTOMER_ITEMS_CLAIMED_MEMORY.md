@@ -222,13 +222,13 @@ Todo:
 
 Success criteria:
 
-- [ ] In a fixture with earlier and current claims, backfill saves every item
+- [x] In a fixture with earlier and current claims, backfill saves every item
       from successfully screened live claims exactly once, and reports
       flagged, failed and pending work separately.
-- [ ] Restarting after a partial failure resumes safely; existing decisions,
+- [x] Restarting after a partial failure resumes safely; existing decisions,
       payments and summary objects remain unchanged, and evaluation copies
       are never scanned or indexed.
-- [ ] Tests make no live model, AWS or Supabase calls. Documentation does
+- [x] Tests make no live model, AWS or Supabase calls. Documentation does
       not claim complete historical coverage until backfill and reconciliation
       actually finish.
 

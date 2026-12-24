@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS item_memory_tasks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS item_memory_backfill (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    status TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    error TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_memory_backfill_lease (
+    id INTEGER PRIMARY KEY,
+    token TEXT NOT NULL,
+    expires_at BIGINT NOT NULL
+);
 """
 
 SCHEMA = (

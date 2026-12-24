@@ -8,8 +8,8 @@ decision; a failed write stays pending for `uv run -m agent.reconcile`.
 Screened-out, unchecked and evaluation claims do not queue or search items.
 The claim graph retrieves earlier items for the same customer before the model
 decides, with customer-bound follow-up search tools. Searches are approximate;
-category and claimed-amount bounds are checked separately. Historical backfill
-is not yet implemented. PostgreSQL integration requires a disposable test URL.
+category and claimed-amount bounds are checked separately. PostgreSQL
+integration requires a disposable test URL.
 `UNDERCOVER_ITEM_MEMORY_INDEX`
 selects a separate existing S3 Vectors index and requires all five existing
 `UNDERCOVER_MEMORY_*` settings. The item index must use the same embedding
@@ -20,6 +20,28 @@ invocation; these permissions do not replace customer authorization.
 Superseded published snapshots are removed; failed unpublished snapshots may
 leave unreachable objects and vectors and need a future safe cleanup process.
 No live AWS resources have been created or tested for this feature.
+
+Historical claims are **not automatically backfilled**. With the backend
+running and the agent API key, OpenRouter screening credentials, and all memory
+settings configured in `.env`, an authorized operator can explicitly run a
+small batch:
+
+```sh
+uv run --env-file .env -m agent.item_backfill --limit 5 --confirm-costs
+uv run --env-file .env -m agent.reconcile
+```
+
+Screening can make up to three paid model calls per claim; reconciliation can
+incur embedding, S3 and S3 Vectors charges. The batch limit is 1-50. The
+backfill output reports `queued`, `empty`, `flagged`, `failed`, `remaining`
+and `pending_items` counts; pending items include normal claim work, not only
+backfill. Re-run batches and reconciliation as needed. Failed claims are
+retried, but flagged and empty claims are not automatically reconsidered.
+A 30-minute exclusive lease prevents overlapping backfills; an interrupted
+process may need to wait for expiry. Successfully screened items become
+searchable only after reconciliation succeeds. Historical coverage remains
+incomplete until the operator has processed and reconciled the eligible
+claims, and flagged or failed claims remain excluded.
 
 ## Customer identity plan (in progress)
 

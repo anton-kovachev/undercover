@@ -58,9 +58,15 @@ class ItemMemoryRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def queue(self, claim_id: str, fingerprint: str) -> ItemMemoryTask | None:
+    def queue(
+        self, claim_id: str, fingerprint: str, lease_token: str | None = None
+    ) -> ItemMemoryTask | None:
         """Snapshot a live claim's items without accepting customer data."""
         with self.db.transaction():
+            if lease_token is not None:
+                from backend.item_backfill import ItemBackfillRepository  # noqa: PLC0415
+
+                ItemBackfillRepository(self.db).require_lease(lease_token)
             statement = (
                 "SELECT claims.* FROM claims "
                 "WHERE claims.claim_id = ? AND NOT EXISTS "

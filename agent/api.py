@@ -295,6 +295,36 @@ class BackendApi:
         """List the pending item-memory snapshots."""
         return self._request("GET", "/api/item-memory-tasks")
 
+    def item_backfill_batch(self, limit: int) -> list[str]:
+        """List a bounded batch of live claims for historical screening."""
+        return self._request("GET", f"/api/item-memory-backfill/batch/{limit}")
+
+    def acquire_item_backfill_lease(self) -> str:
+        """Acquire the exclusive historical backfill lease."""
+        return self._request("POST", "/api/item-memory-backfill/lease")["token"]
+
+    def release_item_backfill_lease(self, token: str) -> None:
+        """Release this operator's backfill lease."""
+        self._request("POST", "/api/item-memory-backfill/release", {"token": token})
+
+    def queue_backfill_item(
+        self, claim_id: str, fingerprint: str, token: str
+    ) -> JsonObject | None:
+        """Queue a screened historical snapshot under the current lease."""
+        return self._request(
+            "POST",
+            f"/api/item-memory-backfill/queue/{claim_id}",
+            {"fingerprint": fingerprint, "token": token},
+        )
+
+    def item_backfill_progress(self) -> JsonObject:
+        """Read historical screening and pending-write counts."""
+        return self._request("GET", "/api/item-memory-backfill/progress")
+
+    def record_item_backfill(self, claim_id: str, result: JsonObject) -> JsonObject:
+        """Persist one historical screening outcome."""
+        return self._request("POST", f"/api/item-memory-backfill/{claim_id}", result)
+
     def finish_item_memory(
         self, claim_id: str, revision: int, error: str | None = None
     ) -> JsonObject:
