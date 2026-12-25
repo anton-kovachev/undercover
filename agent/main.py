@@ -21,6 +21,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import SecretStr
 
 from agent.api import BackendApi, BackendError, backend_client
+from agent.claim_context import current_claim
+from agent.claim_lease import maintain_claim_capability
 from agent.middleware import MODEL_CALL_LIMIT, TOOL_RETRIES, build_middleware, clip
 from agent.tools import build_tools
 from agent.tracing import start_trace
@@ -149,6 +151,27 @@ def run(  # noqa: PLR0913, PLR0917
     """Run the agent on one claim and return its final reply."""
     http = client or backend_client()
     try:
+        context = current_claim.get()
+        if context is not None and context.claim_id == claim_id:
+            api = BackendApi(http).for_claim(claim_id, context.token)
+            try:
+                with maintain_claim_capability(api, claim_id, context.token):
+                    return run_with_api(
+                        api,
+                        claim_id,
+                        thread_id,
+                        llm,
+                        retry_delay,
+                        run_id,
+                        evaluation_id,
+                    )
+            finally:
+                try:
+                    api.release_claim_capability(claim_id, context.token)
+                except Exception:
+                    logger.warning(
+                        "Could not release claim capability for %s", claim_id
+                    )
         return run_with_api(
             BackendApi(http),
             claim_id,
@@ -175,11 +198,49 @@ def run_with_api(  # noqa: PLR0913, PLR0917
     """Start the claim, run the agent over it and make sure it ends with a decision."""
     claim = api.get_claim(claim_id)
     effective_thread_id = thread_id
-    if claim["status"] == "waiting":
-        started = api.start_claim(claim_id)
+    if claim["status"] == "waiting" or (
+        claim["status"] == "in_progress" and api.claim_id != claim_id
+    ):
+        started = (
+            api.start_claim(claim_id)
+            if api.owner is not None
+            else api.start_direct_claim(claim_id)
+        )
         effective_thread_id = str(started["thread_id"])
+        token = str(started["claim_lease_token"])
+        api = api.for_claim(claim_id, token)
+        try:
+            with maintain_claim_capability(api, claim_id, token):
+                return _run_started_claim(
+                    api,
+                    claim_id,
+                    effective_thread_id,
+                    llm,
+                    retry_delay,
+                    run_id,
+                    evaluation_id,
+                )
+        finally:
+            try:
+                api.release_claim_capability(claim_id, token)
+            except Exception:
+                logger.warning("Could not release claim capability for %s", claim_id)
     elif claim["status"] == "error":
         raise RuntimeError("Errored claims must be retried through the backend.")
+    return _run_started_claim(
+        api, claim_id, effective_thread_id, llm, retry_delay, run_id, evaluation_id
+    )
+
+
+def _run_started_claim(  # noqa: PLR0913, PLR0917
+    api: BackendApi,
+    claim_id: str,
+    effective_thread_id: str,
+    llm: BaseChatModel | None,
+    retry_delay: float,
+    run_id: str | None,
+    evaluation_id: str | None,
+) -> str:
     started = datetime.now(UTC)
     trace = start_trace(claim_id, effective_thread_id, run_id, evaluation_id)
     trace.event(

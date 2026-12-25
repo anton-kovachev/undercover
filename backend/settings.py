@@ -54,7 +54,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         database_path=values.get("DATABASE_PATH", ""),
         backend_url=values.get("BACKEND_URL", "http://127.0.0.1:8000"),
         log_level=values.get("LOG_LEVEL", DEFAULT_LOG_LEVELS[environment]),
-        agent_url=values.get("UNDERCOVER_AGENT", "http://127.0.0.1:8002"),
+        agent_url=values.get("UNDERCOVER_AGENT", "http://127.0.0.1:8080"),
         database_url=values.get(
             "DATABASE_URL",
             "",

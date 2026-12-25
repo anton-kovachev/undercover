@@ -41,16 +41,16 @@ UnderCover's handlers used to work a queue of claims by hand. Now:
 1. Claims sit in a queue with the status **Waiting**.
 2. A handler clicks **Run agent** on a claim (or you run the worker over the whole queue). The agent reads the claim, the policy, the customer's claim history and the policy wording, then records a decision: **approve** (with a payout), **decline** or **refer** (to a person), with a reason and the policy section it relied on.
 3. Every step the agent takes is logged and shown live on the claim page.
-4. **The payout rule:** a payout over **$1,000** is never paid automatically. The claim moves to **Waiting for sign-off**, and a handler who is allowed to approve over the limit signs it off in the dashboard. The durable graph pauses and resumes to pay after the saved sign-off; a rejection note sends it back for review. Payouts of $1,000 or less are paid by the agent straight away. The backend remains the final enforcement boundary.
+4. **The payout rule:** a payout over **$1,000** is never paid automatically. The claim moves to **Waiting for sign-off**, and a handler who is allowed to approve over the limit signs it off in the dashboard. Sign-off records the payment atomically; the durable graph can resume its remaining work, while a rejection note sends the decision back for review. Payouts of $1,000 or less are paid by the agent straight away. The backend remains the final enforcement boundary.
 
-Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `decided`.
+Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `sent_back`, `decided`, `error`.
 
 ### Folder layout
 
 | Folder       | What is in it                                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `backend/`   | FastAPI app, PostgreSQL/Supabase database, payout and workflow rules, routes, the agent's instructions and backend tests             |
-| `agent/`     | The UnderCover Agent: legacy queue coordinator, durable LangGraph, service, tools, tracing, demo model and tests                     |
+| `agent/`     | The UnderCover Agent: backend-coordinated CLI queue, durable LangGraph, AgentCore app, tools, tracing, demo model and tests           |
 | `dashboard/` | Next.js (App Router, TypeScript) dashboard, with Vitest and Cypress component tests                                                  |
 | `e2e/`       | Playwright end-to-end tests                                                                                                          |
 | `data/`      | UnderCover's business data (claims, policies, customers, handlers, policy wording), loaded into the database when the backend starts |
@@ -64,8 +64,9 @@ flowchart LR
     Handler([Handler]) --> Dashboard["Dashboard<br/>Next.js :3000"]
     Dashboard -- "/api/* (proxied, BACKEND_URL)" --> Backend["Backend<br/>FastAPI :8000"]
     Backend -- "read/write" --> DB[("PostgreSQL / Supabase<br/>records + LangGraph checkpoints")]
-    Backend -- "start, resume, cancel runs<br/>(UNDERCOVER_AGENT)" --> Agent["Agent service<br/>LangGraph :8002"]
-    Agent -- "events, decisions, payments<br/>(API key)" --> Backend
+    Backend -- "owned work<br/>(UNDERCOVER_AGENT / Runtime)" --> Agent["AgentCore app<br/>LangGraph :8080"]
+    Agent -- "events, decisions, payments<br/>(API key + claim capability)" --> Backend
+    Agent -- "fenced checkpoints" --> DB
     Agent -- "model calls" --> LLM["OpenRouter LLMs"]
     Agent -- "context lookups, MCP<br/>direct (local)" --> Context["Context layer<br/>MCP server :8006"]
     Agent -. "context + payment tools<br/>(UNDERCOVER_GATEWAY_URL, SigV4)" .-> Gateway["AgentCore Gateway<br/>+ Policy"]
@@ -87,8 +88,9 @@ Solid arrows are the local setup (`npm run dev`). Dashed arrows are optional and
 | Customer memory | Per-customer notes (optional) | S3, S3 Vectors, SageMaker | Agent |
 
 - The dashboard calls `/api/...` and Next.js forwards those calls to the backend (`BACKEND_URL`).
-- The backend owns all data and rules. The agent talks to the backend's HTTP API, never to the database, and reads the business's documents through the context layer.
-- Clicking **Run agent** calls `POST /api/claims/{id}/run`, and the backend runs the agent in a background task.
+- The backend owns claim data and rules. The agent uses its HTTP API and reads business documents through the context layer; the agent's durable checkpointer also connects to PostgreSQL.
+- Clicking **Run agent** calls `POST /api/claims/{id}/run`; the backend issues a claim capability and dispatches the agent. Dispatches, evaluations and improvement rounds use backend-issued work leases. Protected claim writes also require the current claim capability; stale ownership is rejected.
+- Locally the backend invokes the AgentCore app at `POST /invocations` using `Authorization: Bearer <UNDERCOVER_API_KEY>`. With `UNDERCOVER_AGENT_RUNTIME` set, it invokes that Runtime ARN instead. Do not retry an uncertain delivery before checking the work status.
 - The database is PostgreSQL/Supabase from `DATABASE_URL`, and is seeded idempotently from `data/`. The `undercover` schema contains both application records and LangGraph checkpoints. SQLite is limited to offline tests and demo mode.
 
 ### The backend API
@@ -107,15 +109,21 @@ Every route is under `/api`. Interactive docs are at <http://localhost:8000/docs
 | `GET /handlers`                     | The claims handlers                                                             |
 | `GET /approval-limit`               | The payout above which a sign-off is needed ($1,000)                            |
 | `POST /claims/{id}/run`             | Start the agent on a waiting claim (409 if it is not waiting)                   |
-| `POST /claims/{id}/start`           | Mark a claim in progress                                                        |
+| `POST /claims/{id}/start`           | Start a claim under a backend-issued work lease and return its claim capability |
+| `POST /claims/{id}/start-direct`    | Start a direct claim worker and return its claim capability                     |
 | `POST /claims/{id}/decision`        | Record approve, decline or refer, with payout, reason and policy section        |
 | `POST /claims/{id}/events`          | Log one agent step                                                              |
 | `POST /claims/{id}/sign-off`        | A handler signs off a payout over the limit                                     |
-| `POST /claims/{id}/payment`         | Pay a claim; 409 until any needed sign-off, 422 if the amount is not the payout |
+| `POST /claims/{id}/payment`         | Pay with the amount and current `claim_lease_token`                            |
 | `POST /payout`                      | Calculate the payout and whether it needs sign-off                              |
 | `POST /claims/{id}/reject-sign-off` | Save a handler rejection note and resume review                                 |
+| `POST /dispatches/capped`           | Handler-authorized sequential batch, with required `claim_cap`                  |
+| `POST /dispatches/snapshot-batch`   | Handler-authorized batch restricted to supplied initial claim IDs              |
 
 Money is validated strictly: finite, between 0 and 1,000,000, at most two decimals. An approved payout can never exceed the amount claimed.
+Protected claim decisions, events, payout calculations and payments require a
+current `claim_lease_token` as well as the agent API key. Handler sign-off is a
+separate authorized action.
 
 ### The agent
 
@@ -124,13 +132,13 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 - **Decision record**: an approval must match a payout calculated for the claim's current attempt (`POST /api/payout` now takes `claim_id`), and every decision needs a reason, policy section and `decided_by`; otherwise the backend returns a 422 citing claims manual section 14. The claim stores the calculation, maker and manual version.
 - **Customer memory** (`agent/memory.py`): optional S3 objects plus an S3 Vectors index, embedded by a SageMaker endpoint (all-MiniLM-L6-v2, 384 dimensions). It is off unless `UNDERCOVER_MEMORY_BUCKET`, `UNDERCOVER_MEMORY_VECTOR_BUCKET`, `UNDERCOVER_MEMORY_INDEX`, `UNDERCOVER_MEMORY_ENDPOINT` and `UNDERCOVER_MEMORY_DIMENSION` are all set; a partial set is a configuration error. When on, the backend queues a `memory_tasks` row in the decision transaction (not for referrals, security-check referrals or evaluation copies), and the graph's last `remember` node saves it after the claim is decided or paid. A failed save logs a `memory_warning`, leaves the decision and payment untouched and stays pending; retry with `uv run -m agent.reconcile`. `search_memory(query)` exists only when memory is on and the run is not an evaluation; it is bound to the claim's customer in code, excludes the current claim and reports errors as refusals. Not yet exercised against live AWS.
 - **Dashboard**: the claim page lists the context each lookup used (file, system, owner, review date), and the decision panel shows who decided, the claims manual version and the payout calculation. A claim held by a Gateway refusal says so until a handler signs off. `npm run seed` reloads the database from `data/` and `context/`.
-- **Gateway** (`agent/context.py`): with `UNDERCOVER_GATEWAY_URL` set, context lookups and payment go through the AgentCore Gateway with SigV4. A policy refusal is logged as a `gateway_refusal` event and the payment is held for sign-off (`POST /api/claims/{id}/gateway-hold`). Without it the agent calls the context server directly (`UNDERCOVER_CONTEXT`, default `http://127.0.0.1:8006/mcp`). Not yet verified against a live Gateway.
+- **Gateway** (`agent/context.py`): with `UNDERCOVER_GATEWAY_URL` set, context lookups and payment go through the AgentCore Gateway with SigV4. The `pay_claim` target takes `claim_id`, `amount` and the current `claim_lease_token`; Gateway policy does not replace backend capability checks. A policy refusal is logged as a `gateway_refusal` event and the payment is held for sign-off (`POST /api/claims/{id}/gateway-hold`). Without the Gateway, context lookups use the context server directly (`UNDERCOVER_CONTEXT`, default `http://127.0.0.1:8006/mcp`). Live Gateway behavior has not been verified.
 - **Middleware** (`agent/middleware.py`): step logging, retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
-- **Durable graph** (`agent/graph.py`): synchronous checkpoints, an approval interrupt, rejection feedback, a separate idempotent payment node and a 30-call limit.
+- **Durable graph** (`agent/graph.py`): synchronous PostgreSQL checkpoints with claim-capability validation in the checkpoint transaction, an approval interrupt, rejection feedback, a separate idempotent payment node and a 30-call limit. The in-memory test checkpointer does not fence stale workers.
 - **Tracing** (`agent/tracing.py`): optional Langfuse tracing for a claim thread, including resumed work.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
-- **Models**: claim runs dispatched through the agent service use the current configuration version's model (`openai/gpt-6-luna` and low reasoning effort by default, changeable through `/configuration` and the improver). The standalone CLI queue (`uv run -m agent.worker`) and the improver's own calls use `agent/main.py`'s `DEFAULT_MODEL`, `deepseek/deepseek-v4.1-flash` at low reasoning effort. Either path, setting `MODEL_NAME` overrides the model entirely, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
+- **Models**: claim runs dispatched through the agent service, including the CLI queue, use the current configuration version's model (`openai/gpt-6-luna` and low reasoning effort by default, changeable through `/configuration` and the improver). Direct CLI claim runs and the improver's own calls use `agent/main.py`'s `DEFAULT_MODEL`, `deepseek/deepseek-v4.1-flash` at low reasoning effort. Either path, setting `MODEL_NAME` overrides the model entirely, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
 - **Demo mode**: `agent/demo.py` is a scripted model that calculates each claim as one expense, approves it for the calculated payout and then tries to pay. It needs no API key and is what the end-to-end tests use.
 
 ### The dashboard
@@ -148,7 +156,10 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 | `DATABASE_PATH`                               | Test-only SQLite path                                       | none                                        |
 | `BACKEND_URL`                                 | Where the dashboard and the agent find the backend          | `http://127.0.0.1:8000`                     |
 | `DATABASE_URL`                                | Required Supabase/Postgres session-pooler connection string | none; startup fails                         |
-| `UNDERCOVER_AGENT`                            | Durable agent service URL                                   | `http://127.0.0.1:8002`                     |
+| `UNDERCOVER_AGENT`                            | Local AgentCore app base URL                                | `http://127.0.0.1:8080`                     |
+| `UNDERCOVER_AGENT_RUNTIME`                    | AgentCore Runtime ARN, instead of local HTTP                | none                                        |
+| `UNDERCOVER_API_KEY`                          | Agent API key; also the local invocation bearer             | required                                    |
+| `UNDERCOVER_HANDLER_ACCESS_TOKEN`             | Signed-in handler token for CLI queue actions when auth is enabled | none                                  |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing credentials                       | none                                        |
 | `LOG_LEVEL`                                   | Backend log level                                           | `DEBUG`, `INFO` or `WARNING` by environment |
 | `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent           | none                                        |
@@ -158,6 +169,24 @@ Money is validated strictly: finite, between 0 and 1,000,000, at most two decima
 | `OLLAMA_MODEL`                                | Ollama model when `AGENT_RUNTIME=ollama`                    | `gemma3:1b`                                 |
 
 Secrets and keys go in `.env` in the repo root (it is not in git). Each environment should use its own PostgreSQL database or schema.
+
+AWS Gateway and memory clients default to `eu-north-1`. Set `AWS_REGION` in `.env` to override it, and use the same region for the Gateway, memory resources, notebooks and AWS CLI. Changing the region does not move existing resources; check and tear down resources in their original region to avoid ongoing charges.
+
+**Coordinated rollout:** Quiesce existing workers and memory readers and resolve
+uncertain work delivery before changing versions. Coordinate the backend schema
+and API, Gateway payment target schema (including `claim_lease_token`), and
+agent/Runtime rollout; do not mix old workers or readers with the new contract.
+Memory publication fencing and legacy memory compatibility are still being
+integrated, including the lab adapters. Some legacy entries may be withheld
+until verified migration, re-screening or republication. Assess and verify the
+necessary work before re-enabling readers. Live Gateway, S3 and S3 Vectors
+behavior has not been validated; no live AWS validation is claimed.
+
+**Review checkpoint:** A persisted lock refuses sign-off and send-back until
+the graph interrupt has been saved. A stopped worker can be restarted on its
+saved thread after its ownership is released or expires. Before rollout,
+verify pre-existing awaiting-review threads separately; they predate the lock.
+The Runtime remains undeployed and not release-ready.
 
 ### Setup
 
@@ -190,9 +219,11 @@ Create a file called `.env` in the repo root containing:
 ```text
 OPENROUTER_API_KEY=sk-or-your-key-here
 DATABASE_URL=postgresql://user:password@host:5432/postgres
+UNDERCOVER_API_KEY=replace-with-a-random-secret
 ```
 
-On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. To use a different or free OpenRouter model, add a line such as `MODEL_NAME=openrouter/free`.
+Use the same random `UNDERCOVER_API_KEY` for the backend and local agent; keep it
+private. On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. Add the database URL and agent key to that file too. To use a different or free OpenRouter model, add a line such as `MODEL_NAME=openrouter/free`.
 
 To run locally through Ollama instead, install and start Ollama, then run `ollama pull gemma3:1b` and add this to `.env`:
 
@@ -213,7 +244,7 @@ npm run dev
 
 - Dashboard: <http://localhost:3000>
 - Backend: <http://localhost:8000> (API docs at <http://localhost:8000/docs>)
-- Agent service: <http://localhost:8002/health>
+- AgentCore app: <http://localhost:8080/ping>
 
 The first start creates the `undercover` schema and seeds PostgreSQL from
 `data/`. Stop with Ctrl+C. Reseeding is idempotent; reset development data
@@ -228,13 +259,19 @@ with an explicit database administration operation.
 uv run --env-file .env -m agent.worker CLM-1001
 ```
 
-**Run the agent on every waiting claim**
+**Run the agent on the queue**
 
 ```text
 uv run --env-file .env -m agent.worker
 ```
 
-It carries on past a failing claim and exits with a non-zero code if any failed.
+This snapshots the eligible queue once and works claims that remain eligible in
+backend-owned batches of up to 25. To limit the total, use
+`uv run --env-file .env -m agent.worker --cap 5` or another positive cap. Caps
+above 25 use successive batches. With handler authentication enabled, set
+`UNDERCOVER_HANDLER_ACCESS_TOKEN` to a signed-in handler's access token. The
+command waits for each batch and reports its backend summary; if a batch pauses
+or stops, no later batch starts. Failed or stopped work gives a nonzero exit code.
 
 **Run without an API key (demo mode)**
 
@@ -273,7 +310,7 @@ No test ever calls a model. The git pre-commit hook runs the relevant checks on 
 - **The dashboard shows "Could not load the claims" or "Backend: down":** the backend is not running or is on another port. Use `npm run dev`, which starts both.
 - **`KeyError: 'OPENROUTER_API_KEY'` when running the agent:** the key is missing. Add it to `.env`, or use `npm run dev:demo`.
 - **Ollama agent cannot connect:** start the Ollama service and pull the configured model, for example `ollama pull gemma3:1b`. Check that `.env` has `AGENT_RUNTIME=ollama`.
-- **A claim stays "In progress":** the agent failed or the server stopped part-way. Check the claim's activity for an `error` step and the backend log. You can run the worker on that claim again, because starting an in-progress claim is allowed.
+- **A claim stays "In progress":** check the claim activity and backend log. A current worker's claim capability prevents a second worker from taking over; recover only after the owner has stopped or its lease has expired.
 - **Port 3000 or 8000 is already in use:** stop the other process, or stop the earlier `npm run dev`.
 - **You want a clean slate:** stop the servers and use an explicit database administration operation against the configured PostgreSQL database.
 - **`uv` or `npm` is not found after installing:** open a new terminal so the new PATH is picked up.

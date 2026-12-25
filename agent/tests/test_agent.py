@@ -12,6 +12,7 @@ from agent import main
 from agent.api import BackendApi, BackendError
 from agent.main import ReasoningChatOpenAI
 from agent.middleware import StepLoggingMiddleware
+from agent.tests.helpers import start_direct_claim
 from agent.tools import evaluate, payout_benefit, payout_lines
 
 
@@ -175,8 +176,7 @@ def test_guardrail_blocks_a_payout_over_the_limit(client: TestClient) -> None:
 
 
 def test_backend_refuses_even_without_the_guardrail(client: TestClient) -> None:
-    api = BackendApi(http(client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(BackendApi(http(client)), "CLM-1003")
     api.record_decision(
         "CLM-1003", "approve", 3800, "Covered", "Section 1", "UnderCover Agent"
     )
@@ -220,7 +220,7 @@ def test_a_failure_is_logged_and_raised(
 
 
 def test_provider_reasoning_is_logged_when_available(client: TestClient) -> None:
-    api = BackendApi(http(client))
+    api = start_direct_claim(BackendApi(http(client)), "CLM-1008")
     middleware = StepLoggingMiddleware(api, "CLM-1008")
     middleware.after_model(
         {

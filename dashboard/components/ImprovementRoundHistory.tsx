@@ -7,6 +7,19 @@ import type {
 } from "../lib/types";
 import { StatusLabel } from "./StatusLabel";
 
+function stoppedWithReason(round: ImprovementRound): boolean {
+  return round.status === "stopped" && Boolean(round.error_reason);
+}
+
+function showDetails(
+  configDiff: string | null | undefined,
+  recipeDiff: string | null | undefined,
+  failed: boolean,
+  stopped: boolean,
+): boolean {
+  return Boolean(configDiff) || Boolean(recipeDiff) || failed || stopped;
+}
+
 export function RoundHistory({
   rounds,
   configurations,
@@ -41,12 +54,14 @@ export function RoundHistory({
                 (version) => version.version === round.recipe_version,
               )?.diff;
               const failed = round.status === "error";
+              const stopped = stoppedWithReason(round);
               return (
                 <tr key={round.round_id}>
                   <td className="mono">
-                    {(configDiff ?? recipeDiff ?? failed) ? (
+                    {showDetails(configDiff, recipeDiff, failed, stopped) ? (
                       <details>
                         <summary>{round.round_id}</summary>
+                        {stopped && <p>{round.error_reason}</p>}
                         {failed && (
                           <dl className="round-failure" role="alert">
                             <dt>What went wrong</dt>

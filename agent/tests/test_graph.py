@@ -10,6 +10,11 @@ from agent import graph as graph_module
 from agent.api import BackendApi
 from agent.context import Route, ToolRefusal
 from agent.graph import DispatchControlError, run_durable
+from agent.tests.helpers import (
+    start_direct_claim,
+    take_sent_back_claim,
+    take_signed_off_claim,
+)
 
 
 class GraphStub(GenericFakeChatModel):
@@ -45,7 +50,7 @@ def test_graph_interrupts_and_resumes_for_sign_off(
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(api, "CLM-1003")
     first = run_durable(
         api,
         "CLM-1003",
@@ -59,6 +64,7 @@ def test_graph_interrupts_and_resumes_for_sign_off(
         ).status_code
         == 200
     )
+    api = take_signed_off_claim(api, "CLM-1003")
     monkeypatch.setattr(
         api,
         "pay_claim",
@@ -80,7 +86,7 @@ def test_graph_control_interrupts_a_running_claim_without_marking_it_failed(
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
 
     def pause() -> None:
         raise DispatchControlError("paused")
@@ -103,8 +109,19 @@ def test_rejected_sign_off_resumes_review_and_pays_revised_decision(
     durable_client: TestClient, monkeypatch
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setenv("UNDERCOVER_MEMORY_BUCKET", "objects")
+    saved_memory: list[str] = []
+
+    class MemoryStub:
+        def save(
+            self, customer_id: str, claim_id: str, text: str, task_id: str
+        ) -> None:
+            del customer_id, claim_id, task_id
+            saved_memory.append(text)
+
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: MemoryStub())
     api = BackendApi(cast("httpx.Client", durable_client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(api, "CLM-1003")
     first = run_durable(
         api,
         "CLM-1003",
@@ -118,8 +135,9 @@ def test_rejected_sign_off_resumes_review_and_pays_revised_decision(
         json={"handler_id": "HND-01", "note": "Use the documented hotel limit."},
     )
     assert rejected.status_code == 200
-    assert rejected.json()["status"] == "in_progress"
+    assert rejected.json()["status"] == "sent_back"
     assert rejected.json()["decision"] is None
+    api = take_sent_back_claim(api, "CLM-1003", "graph-test")
 
     result = run_durable(
         api,
@@ -137,7 +155,73 @@ def test_rejected_sign_off_resumes_review_and_pays_revised_decision(
     assert claim["decision"] == "approve"
     assert claim["payout"] == 900
     assert claim["paid_amount"] == 900
-    assert claim["sign_off_note"] == "Use the documented hotel limit."
+    assert len(saved_memory) == 1
+    assert "900" in saved_memory[0]
+    assert claim["decision_history"][0]["note"] == "Use the documented hotel limit."
+    assert claim["sign_off_note"] is None
+
+
+def test_repeated_send_backs_keep_history_and_reset_model_allowance(
+    durable_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    prompts: list[str] = []
+    invoke = GraphStub.invoke
+
+    def capture(self: GraphStub, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        prompts.append(str(messages[0].content))
+        return invoke(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(GraphStub, "invoke", capture)
+    api = BackendApi(cast("httpx.Client", durable_client))
+    claim_id = "CLM-1003"
+    thread_id = "graph-repeated-review"
+    api = start_direct_claim(api, claim_id)
+    assert (
+        run_durable(
+            api,
+            claim_id,
+            thread_id,
+            GraphStub(messages=iter([decision_message(claim_id, 1250)])),
+        )
+        == "Waiting for handler sign-off."
+    )
+    monkeypatch.setattr(graph_module, "MODEL_CALL_LIMIT", 1)
+
+    for index, payout in enumerate((1300, 900), start=1):
+        note = f"Review {index}"
+        response = durable_client.post(
+            f"/api/claims/{claim_id}/reject-sign-off",
+            json={"handler_id": "HND-01", "note": note},
+        )
+        assert response.status_code == 200
+        api = take_sent_back_claim(api, claim_id, f"lease-{index}")
+        result = run_durable(
+            api,
+            claim_id,
+            thread_id,
+            GraphStub(messages=iter([decision_message(claim_id, payout)])),
+            {"status": "rejected", "handler": "HND-01", "rejection_note": note},
+        )
+        assert result == (
+            "Waiting for handler sign-off."
+            if index == 1
+            else "The claim was approved and paid."
+        )
+
+    claim = durable_client.get(f"/api/claims/{claim_id}").json()
+    assert [entry["payout"] for entry in claim["decision_history"]] == [1250, 1300]
+    assert [entry["note"] for entry in claim["decision_history"]] == [
+        "Review 1",
+        "Review 2",
+    ]
+    assert claim["paid_amount"] == 900
+    assert "Review 1" in prompts[1]
+    assert "Dana Whitfield" in prompts[1]
+    assert "policy wording" in prompts[1]
+    assert "claims manual" in prompts[1]
+    assert "Refer the claim" in prompts[1]
+    assert "Review 2" in prompts[2]
 
 
 class TraceStub:
@@ -183,7 +267,7 @@ def test_one_trace_spans_an_interrupt_and_its_resume(
     stub = TraceStub()
     monkeypatch.setattr(graph_module, "start_trace", stub.start)
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(api, "CLM-1003")
 
     run_durable(
         api,
@@ -192,6 +276,7 @@ def test_one_trace_spans_an_interrupt_and_its_resume(
         GraphStub(messages=iter([decision_message("CLM-1003", 1250)])),
     )
     client.post("/api/claims/CLM-1003/sign-off", json={"handler_id": "HND-01"})
+    api = take_signed_off_claim(api, "CLM-1003")
     run_durable(
         api,
         "CLM-1003",
@@ -200,8 +285,61 @@ def test_one_trace_spans_an_interrupt_and_its_resume(
         {"status": "approved", "handler": "HND-01"},
     )
 
-    assert stub.started == [("CLM-1003", "graph-trace-test")]
-    assert len(stub.closed) == 1
+    assert stub.started == [
+        ("CLM-1003", "graph-trace-test"),
+        ("CLM-1003", "graph-trace-test"),
+    ]
+    assert len(stub.closed) == 2
+
+
+def test_paid_interrupted_claim_finishes_pending_memory_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    monkeypatch.setenv("UNDERCOVER_MEMORY_BUCKET", "objects")
+    saved: list[tuple[str, str, str]] = []
+
+    class MemoryStub:
+        def save(
+            self, customer_id: str, claim_id: str, text: str, task_id: str
+        ) -> None:
+            del task_id
+            saved.append((customer_id, claim_id, text))
+
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: MemoryStub())
+    api = BackendApi(cast("httpx.Client", client))
+    api = start_direct_claim(api, "CLM-1003")
+    run_durable(
+        api,
+        "CLM-1003",
+        "paid-memory-resume-test",
+        GraphStub(messages=iter([decision_message("CLM-1003", 1250)])),
+    )
+    assert saved == []
+    assert api.memory_tasks() == []
+    assert (
+        client.post(
+            "/api/claims/CLM-1003/sign-off", json={"handler_id": "HND-01"}
+        ).status_code
+        == 200
+    )
+    api = take_signed_off_claim(api, "CLM-1003")
+    assert len(api.memory_tasks()) == 1
+    answer: dict[str, object] = {"status": "approved", "handler": "HND-01"}
+    for _ in range(2):
+        assert (
+            run_durable(
+                api,
+                "CLM-1003",
+                "paid-memory-resume-test",
+                GraphStub(messages=iter([])),
+                answer,
+            )
+            == "The claim was approved and paid."
+        )
+    assert len(saved) == 1
+    assert saved[0][1] == "CLM-1003"
+    assert api.memory_tasks() == []
 
 
 def test_graph_declines_a_claim_without_interrupting_or_paying(
@@ -209,7 +347,7 @@ def test_graph_declines_a_claim_without_interrupting_or_paying(
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
 
     result = run_durable(
         api,
@@ -225,12 +363,29 @@ def test_graph_declines_a_claim_without_interrupting_or_paying(
     assert claim["paid_amount"] is None
 
 
+def test_evaluation_approval_finishes_without_sign_off_or_payment(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    api = BackendApi(cast("httpx.Client", client))
+    api = start_direct_claim(api, "CLM-1003")
+    result = run_durable(
+        api,
+        "CLM-1003",
+        "evaluation-approval-test",
+        GraphStub(messages=iter([decision_message("CLM-1003", 1250)])),
+        evaluation_id="EVAL-1",
+    )
+    assert result != "Waiting for handler sign-off."
+    assert api.get_claim("CLM-1003")["paid_amount"] is None
+
+
 def test_graph_refers_a_claim_without_interrupting_or_paying(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
 
     result = run_durable(
         api,
@@ -257,7 +412,7 @@ def test_restart_after_the_decision_node_pays_exactly_once(
     """
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
 
     killed_after_decision = {"seen": 0, "done": False}
 
@@ -307,7 +462,7 @@ def test_resuming_an_already_paid_thread_does_not_pay_twice(
     """A retried worker call against an already-finished thread is a no-op."""
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
 
     run_durable(
         api,
@@ -342,7 +497,7 @@ def test_restart_right_before_the_sign_off_interrupt_resumes_into_approval(
     """
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(api, "CLM-1003")
 
     killed = {"seen": 0, "done": False}
 
@@ -381,6 +536,7 @@ def test_restart_right_before_the_sign_off_interrupt_resumes_into_approval(
         ).status_code
         == 200
     )
+    api = take_signed_off_claim(api, "CLM-1003")
     result = run_durable(
         api,
         "CLM-1003",
@@ -405,7 +561,7 @@ def test_restart_right_after_sign_off_is_resumed_pays_exactly_once(
     """
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1003")
+    api = start_direct_claim(api, "CLM-1003")
     first = run_durable(
         api,
         "CLM-1003",
@@ -419,6 +575,7 @@ def test_restart_right_after_sign_off_is_resumed_pays_exactly_once(
         ).status_code
         == 200
     )
+    api = take_signed_off_claim(api, "CLM-1003")
 
     calls = {"seen": 0}
 
@@ -461,12 +618,14 @@ def test_a_gateway_refused_payment_is_held_for_a_handler(
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     monkeypatch.setenv("UNDERCOVER_GATEWAY_URL", "http://gateway.invalid/mcp")
 
-    def refuse(_: Route, claim_id: str, amount: float) -> None:
+    def refuse(_: Route, claim_id: str, amount: float, claim_token: str) -> None:
+        assert claim_id == "CLM-1001"
+        assert claim_token
         raise ToolRefusal("pay_claim", "Tool Execution Denied: over the limit")
 
     monkeypatch.setattr(Route, "pay", refuse)
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     result = run_durable(
         api,
         "CLM-1001",

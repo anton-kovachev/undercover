@@ -11,8 +11,10 @@ from collections.abc import Callable
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware
+from langchain.agents.middleware.types import ToolCallRequest
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
@@ -34,6 +36,27 @@ Evaluate = Callable[[str], bool]
 """Runs one evaluation by id; returns False if it was stopped early."""
 
 
+class WorkLeaseMiddleware(AgentMiddleware):
+    """Stop an improver before its next model or tool call after lease loss."""
+
+    def __init__(self, check_work: Callable[[], None]) -> None:
+        super().__init__()
+        self._check_work = check_work
+
+    def before_model(self, state: Any, runtime: Any) -> None:  # noqa: ANN401, ARG002
+        """Check ownership before calling the model."""
+        self._check_work()
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        """Check ownership before executing a tool."""
+        self._check_work()
+        return handler(request)
+
+
 def thread_id(round_id: str) -> str:
     """Give each round its own checkpoint thread."""
     return f"improver-{round_id}"
@@ -46,7 +69,9 @@ def checkpointer() -> Any:  # noqa: ANN401
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required for improver checkpoints")
-    pool = get_pool(database_url, options="-c search_path=undercover")
+    pool = get_pool(
+        database_url, options="-c search_path=undercover", prepare_threshold=None
+    )
     saver = PostgresSaver(pool)
     saver.setup()
     return saver
@@ -280,6 +305,7 @@ def build_improver(  # noqa: PLR0913, PLR0917
     saver: Any = None,  # noqa: ANN401
 ) -> Any:  # noqa: ANN401
     """Build the recipe-driven improver with approval interrupts."""
+    check_work = getattr(api, "check_work", None)
     prompt = (
         "You improve UnderCover's claim agent, one step at a time, by following "
         "the recipe. Call one tool at a time. Never name a claim or use a claim's "
@@ -291,12 +317,13 @@ def build_improver(  # noqa: PLR0913, PLR0917
         tools=build_tools(api, round_id, evaluate),
         system_prompt=prompt,
         middleware=[
+            *([WorkLeaseMiddleware(check_work)] if check_work else []),
             HumanInTheLoopMiddleware(
                 interrupt_on={
                     name: {"allowed_decisions": ["approve", "reject"]}
                     for name in PROPOSAL_TOOLS
                 }
-            )
+            ),
         ],
         checkpointer=saver if saver is not None else checkpointer(),
     )

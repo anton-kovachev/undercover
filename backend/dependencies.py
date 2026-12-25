@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Request
 
 from backend.auth import AuthenticatedHandler, get_current_handler
 from backend.breaker import BreakerRepository
+from backend.claim_coordination import ClaimCoordinator
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.configuration import ConfigurationRepository
 from backend.database import Database
@@ -33,6 +34,9 @@ def get_database(request: Request) -> Database:
     with _database_lock:
         if not hasattr(state, "db"):
             state.db = state.open_database()
+        if getattr(state, "work_coordination_db", None) is not state.db:
+            ClaimCoordinator(state.db).initialize()
+            state.work_coordination_db = state.db
     return state.db
 
 

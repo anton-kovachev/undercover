@@ -65,6 +65,7 @@ def test_backfill_reconciliation_indexes_only_screened_items(
         ConditionalObjects(),
         ItemVectors(),
         Embeddings(),
+        api,
     )
     original = api.get_claim("CLM-1001")
     progress = run_batch(

@@ -12,3 +12,9 @@
 10. Heavily usage on unit tests targeting at least 80% of the codebase.
 11. Add also a higher level of integration tests verify the coordination between the project's modules
 12. And finally we would like comprehensive suite of e2e (end-to-end) tests using playwright.
+13. Global agent work uses backend-issued leases; claim workers also use
+    backend-issued claim capabilities. Validate the applicable ownership in
+    the same transaction as each protected mutation or durable checkpoint,
+    including payments sent through the Gateway. Never treat an API key or a
+    process-local lock as ownership, and do not retry an invocation after
+    uncertain delivery. Treat lease and claim capability tokens as secrets.

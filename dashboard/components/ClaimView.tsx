@@ -19,6 +19,7 @@ import { StatusBadge } from "./StatusBadge";
 // The agent can still be working after it decides, for example to pay.
 const isRunning = (claim: Claim) =>
   claim.status === "in_progress" ||
+  claim.status === "sent_back" ||
   ["tool_call", "tool_result"].includes(claim.events.at(-1)?.kind ?? "");
 
 function sourceLabel(source: ClaimSource): string {
@@ -177,6 +178,21 @@ function HandlerActions({
       />
     );
   }
+  if (claim.status === "sent_back") {
+    return (
+      <>
+        <p>
+          Sent back for review. If the agent does not resume now, the next
+          dispatch will pick it up.
+        </p>
+        <ResetClaimButton
+          claimId={claim.claim_id}
+          onBusyChange={onBusyChange}
+          onReset={reload}
+        />
+      </>
+    );
+  }
   if (!claim.evaluation_copy) {
     return (
       <>
@@ -268,6 +284,26 @@ export function ClaimView({ claimId }: Readonly<{ claimId: string }>) {
             <h2>Decision</h2>
             <DecisionPanel claim={claim} handlers={handlers ?? []} />
           </div>
+
+          {(claim.decision_history?.length ?? 0) > 0 && (
+            <div className="panel">
+              <h2>Sent-back decisions</h2>
+              {claim.decision_history?.map((review) => (
+                <section key={review.review_id}>
+                  <h3>
+                    {decisionLabel(review.decision)} —{" "}
+                    {formatMoney(review.payout ?? 0)}
+                  </h3>
+                  <p>{review.reason}</p>
+                  <p>Policy section: {review.policy_section}</p>
+                  <p>
+                    Sent back by {review.handler_name} on {review.created_at}
+                  </p>
+                  <p>{review.note}</p>
+                </section>
+              ))}
+            </div>
+          )}
 
           {claim.sources && claim.sources.length > 0 && (
             <div className="panel">

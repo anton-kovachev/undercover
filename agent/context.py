@@ -16,6 +16,8 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+from agent.aws import aws_region
+
 DEFAULT_CONTEXT_URL = "http://127.0.0.1:8006/mcp"
 CONTEXT_PREFIX = "undercover-context___"
 APP_PREFIX = "undercover-app___"
@@ -139,7 +141,7 @@ class Route:
         gateway = os.getenv("UNDERCOVER_GATEWAY_URL")
         self.gateway = bool(gateway)
         if gateway:
-            region = os.getenv("AWS_REGION", "us-east-1")
+            region = aws_region()
             self._bridge = McpBridge(gateway, SigV4Auth(region))
             self._prefix = CONTEXT_PREFIX
         else:
@@ -151,8 +153,13 @@ class Route:
         """Ask the context layer one question."""
         return parse_lookup(tool, self._bridge.call(self._prefix + tool, arguments))
 
-    def pay(self, claim_id: str, amount: float) -> None:
+    def pay(self, claim_id: str, amount: float, claim_lease_token: str) -> None:
         """Pay through the Gateway, raising ToolRefusal when policy refuses."""
         self._bridge.call(
-            f"{APP_PREFIX}pay_claim", {"claim_id": claim_id, "amount": amount}
+            f"{APP_PREFIX}pay_claim",
+            {
+                "claim_id": claim_id,
+                "amount": amount,
+                "claim_lease_token": claim_lease_token,
+            },
         )

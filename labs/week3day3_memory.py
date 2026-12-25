@@ -189,8 +189,17 @@ def restore_env(env_file: Path, state: dict[str, Any], set_key: Any, unset_key: 
     save_state(state)
 
 
-def show_saved(s3: Any, config: MemoryConfig, customer_id: str, claim_id: str) -> dict[str, Any]:  # noqa: ANN401
-    """Read one claim's memory straight from S3."""
+def show_saved(
+    s3: Any,
+    config: MemoryConfig,
+    customer_id: str,
+    claim_id: str,
+    *,
+    memory: CustomerMemory | None = None,
+) -> dict[str, Any]:  # noqa: ANN401
+    """Read the current verified memory, or a legacy object without an authority."""
+    if memory is not None:
+        return memory.read_current(customer_id, claim_id)
     key = f"customers/{customer_id}/claim/{claim_id}.json"
     body = s3.get_object(Bucket=config.object_bucket, Key=key)["Body"].read()
     return json.loads(body)

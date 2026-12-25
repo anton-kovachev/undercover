@@ -15,6 +15,28 @@ from backend.pg_pool import CONNECTION_SETTINGS, get_pool
 Record = dict[str, Any]
 
 CONTEXT_TABLES = """
+CREATE TABLE IF NOT EXISTS claim_decision_reviews (
+    review_id TEXT PRIMARY KEY,
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    decision TEXT NOT NULL,
+    payout DOUBLE PRECISION,
+    reason TEXT,
+    policy_section TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    handler_id TEXT NOT NULL,
+    handler_name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_resume_leases (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
+    token TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_review_locks (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id)
+);
 CREATE TABLE IF NOT EXISTS documents (
     source TEXT PRIMARY KEY,
     file TEXT NOT NULL,
@@ -49,6 +71,7 @@ CREATE TABLE IF NOT EXISTS item_memory_tasks (
     revision INTEGER NOT NULL,
     status TEXT NOT NULL,
     payload TEXT NOT NULL,
+    screened_fingerprint TEXT NOT NULL DEFAULT '',
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     created_at TEXT NOT NULL,
@@ -641,6 +664,10 @@ ALTER TABLE evaluation_claims ADD COLUMN IF NOT EXISTS
     judge_cost DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE harness_runs ADD COLUMN IF NOT EXISTS
     configuration_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE harness_runs ADD COLUMN IF NOT EXISTS
+    concurrency INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE improvement_proposals ADD COLUMN IF NOT EXISTS
+    review_applied INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS
     configuration_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS round_id TEXT;
@@ -655,6 +682,8 @@ CREATE INDEX IF NOT EXISTS events_claim_id_idx ON events (claim_id, event_id);
 CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
 """
     + CONTEXT_TABLES
+    + "\nALTER TABLE item_memory_tasks "
+    "ADD COLUMN IF NOT EXISTS screened_fingerprint TEXT NOT NULL DEFAULT '';"
 )
 
 
@@ -709,6 +738,15 @@ class Database:
 
     def _ensure_claim_columns(self) -> None:
         """Add columns introduced after a local database was first created."""
+        item_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(item_memory_tasks)")
+        }
+        if "screened_fingerprint" not in item_columns:
+            self._connection.execute(
+                "ALTER TABLE item_memory_tasks ADD COLUMN "
+                "screened_fingerprint TEXT NOT NULL DEFAULT ''"
+            )
         columns = {
             str(row["name"])
             for row in self._connection.execute("PRAGMA table_info(claims)")
@@ -777,6 +815,25 @@ class Database:
             self._connection.execute(
                 "ALTER TABLE harness_runs "
                 "ADD COLUMN configuration_version INTEGER NOT NULL DEFAULT 1"
+            )
+        self._ensure_coordination_columns(run_columns)
+
+    def _ensure_coordination_columns(self, run_columns: set[str]) -> None:
+        if "concurrency" not in run_columns:
+            self._connection.execute(
+                "ALTER TABLE harness_runs ADD COLUMN concurrency "
+                "INTEGER NOT NULL DEFAULT 1"
+            )
+        proposal_columns = {
+            str(row["name"])
+            for row in self._connection.execute(
+                "PRAGMA table_info(improvement_proposals)"
+            )
+        }
+        if "review_applied" not in proposal_columns:
+            self._connection.execute(
+                "ALTER TABLE improvement_proposals "
+                "ADD COLUMN review_applied INTEGER NOT NULL DEFAULT 0"
             )
 
     def execute(self, sql: str, params: Sequence[object] = ()) -> int:

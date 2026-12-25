@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
 
 
-def record_calculation(client: TestClient, claim_id: str, payout: float) -> None:
+def record_calculation(
+    client: TestClient, claim_id: str, payout: float, claim_lease_token: str = ""
+) -> None:
     """Record the calculation a decision needs: an expense that pays out `payout`."""  # noqa: E501
     claim = client.get(f"/api/claims/{claim_id}").json()
     policy = client.get(f"/api/policies/{claim['policy_id']}").json()
@@ -23,6 +25,7 @@ def record_calculation(client: TestClient, claim_id: str, payout: float) -> None
                 }
             ],
             "paid_by_others": 0,
+            "claim_lease_token": claim_lease_token,
         },
     )
     response.raise_for_status()

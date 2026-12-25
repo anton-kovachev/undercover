@@ -1,191 +1,432 @@
-"""Tests for dispatch recovery after an agent-service restart."""
+"""Offline tests of backend-owned worker contracts."""
 
-from threading import Event
-from typing import Any
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from langgraph.types import Command
+from starlette.testclient import TestClient
 
-from agent import service
-
-wait_for_backend = service._wait_for_backend
-
-
-@pytest.fixture(autouse=True)
-def no_backend_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(service, "_wait_for_backend", lambda: None)
+from agent import dispatcher, service
+from agent.api import BackendApi, WorkOwner
+from agent.improver_api import ImproverApi
+from backend import invocation
 
 
-class FakeClient:
-    """Minimal client used by the service dispatch test."""
+def test_owned_api_payloads() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+    owner = WorkOwner("round", "ROUND-1", "TOKEN")
 
-    def close(self) -> None:
-        """Close the fake backend client."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        seen.append((request.url.path, body))
+        return httpx.Response(200, json={})
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://backend"
+    ) as client:
+        api = ImproverApi(client, owner=owner)
+        api.propose_configuration("ROUND-1", {"instructions": "test"})
+        api.propose_recipe("ROUND-1", {"recipe": "test"})
+        api.create_evaluation("ROUND-1", "evaluation", True, 3, 1)
+        api.start_evaluation("EVAL-1")
+        api.activate_review("PROP-1")
+        api.finish("ROUND-1")
+        api.fail("ROUND-1", "failed")
+        api.set_progress("ROUND-1", "evaluating")
+        api.set_cost("ROUND-1", 1.5)
+        api.conclude("ROUND-1")
+        api.stop_evaluation("EVAL-1", "budget")
+        backend = BackendApi(client, owner=owner)
+        backend.complete_evaluation("EVAL-1")
+        backend.record_evaluation_result("EVAL-1", "COPY", {"status": "completed"})
+        backend.stop_evaluation("EVAL-1", "budget")
+    assert seen[0][1] == {"instructions": "test", "lease_token": "TOKEN"}
+    assert seen[1][1] == {"recipe": "test", "lease_token": "TOKEN"}
+    assert seen[2][1]["lease_token"] == owner.lease_token
+    assert seen[3][1] == owner.body()
+    assert seen[4] == (
+        "/api/improvement/proposals/PROP-1/activate-review",
+        owner.body(),
+    )
+    assert seen[5][1] == owner.body()
+    assert seen[6][1] == {"reason": "failed", "lease_token": "TOKEN"}
+    assert seen[7][1] == {"progress": "evaluating", "lease_token": owner.lease_token}
+    assert seen[8][1] == {"cost": 1.5, "lease_token": owner.lease_token}
+    assert seen[9][1] == owner.body()
+    assert seen[10] == (
+        "/api/evaluations/EVAL-1/agent-stop",
+        {"reason": "budget", **owner.body()},
+    )
+    assert seen[11][1] == owner.body()
+    assert seen[12][1] == {"status": "completed", **owner.body()}
+    assert seen[13] == seen[10]
 
 
-class FakeApi:
-    """Backend API stand-in for dispatch lifecycle tests."""
+def test_dispatch_claim_and_activity_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+    owner = WorkOwner("dispatch", "RUN", "TOKEN")
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "test-key")
 
-    def __init__(self, current: dict[str, Any] | None) -> None:
-        self.current = current
-        self.created = False
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["X-API-Key"] == "test-key"
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={})
 
-    def get_current_queue_run(self) -> dict[str, Any] | None:
-        """Return the persisted current run."""
-        return self.current
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://backend"
+    ) as client:
+        api = BackendApi(client, owner=owner)
+        api.start_run_claim("RUN", "CLAIM")
+        api.complete_run_claim("RUN", "CLAIM", "done")
+        api.retry_run_claim("RUN", "CLAIM", "retry")
+        api.leave_claim_for_handler("RUN", "CLAIM", "refer")
+        api.record_run_activity("RUN", "CLAIM", "step", "working")
+        api.complete_queue_run("RUN", "done")
+        api.fail_work(owner, "failed")
+        api.pause_queue_run("RUN")
 
-    def list_available_claims(self) -> list[dict[str, Any]]:
-        """Return one eligible claim."""
-        return [{"claim_id": "CLM-1001"}]
+    assert seen[0][1] == owner.body()
+    assert seen[1][1] == {"summary": "done", "lease_token": owner.lease_token}
+    assert seen[2][1] == {"reason": "retry", "lease_token": owner.lease_token}
+    assert seen[3][1] == {"reason": "refer", "lease_token": owner.lease_token}
+    assert seen[4][1] == {
+        "claim_id": "CLAIM",
+        "source": "coordinator",
+        "kind": "step",
+        "message": "working",
+        "lease_token": owner.lease_token,
+    }
+    assert seen[5][1] == {"summary": "done", "lease_token": owner.lease_token}
+    assert seen[6] == ("/api/work/fail", {**owner.body(), "reason": "failed"})
+    assert seen[7] == ("/api/runs/RUN/agent-pause", owner.body())
 
-    def start_queue_run(self, claim_cap: int) -> dict[str, Any]:
-        """Create a new run when no persisted run exists."""
-        self.created = True
-        return {"run_id": "RUN-NEW", "claim_cap": claim_cap}
+
+def test_handler_pause_route_is_unchanged() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/runs/RUN/pause"
+        return httpx.Response(200, json={"status": "paused"})
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://backend"
+    ) as client:
+        assert BackendApi(client).pause_queue_run("RUN") == {"status": "paused"}
 
 
-def test_dispatch_reuses_a_persisted_running_run_after_restart(
-    monkeypatch: pytest.MonkeyPatch,
+def test_released_pause_lease_is_not_an_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    current = {"run_id": "RUN-OLD", "status": "running"}
-    api = FakeApi(current)
-    completed = Event()
-    calls: list[tuple[str, int]] = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/work/release"
+        return httpx.Response(409, json={"detail": "work lease expired"})
 
-    monkeypatch.setattr(service, "backend_client", FakeClient)
-    monkeypatch.setattr(service, "BackendApi", lambda _: api)
     monkeypatch.setattr(
         service,
-        "run_dispatch",
-        lambda _api, run_id, concurrency: (
-            calls.append((run_id, concurrency)),
-            completed.set(),
+        "backend_client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="http://backend"
         ),
     )
-
-    result = service.dispatch(service.DispatchRequest(concurrency=2))
-
-    assert result == {"status": "started", "run_id": "RUN-OLD"}
-    assert completed.wait(1)
-    assert calls == [("RUN-OLD", 2)]
-    assert api.created is False
+    service.release_work(WorkOwner("dispatch", "RUN", "TOKEN"))
+    assert not caplog.records
 
 
-def test_dispatch_rejects_a_paused_persisted_run(
-    monkeypatch: pytest.MonkeyPatch,
+def test_wrong_run_owner_never_mutates() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("A mismatched owner reached the backend")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        api = BackendApi(client, owner=WorkOwner("dispatch", "OTHER", "token"))
+        with pytest.raises(service.WorkLeaseLost):
+            api.start_run_claim("RUN", "CLAIM")
+        with pytest.raises(service.WorkLeaseLost):
+            api.pause_queue_run("RUN")
+        api = BackendApi(client, owner=WorkOwner("round", "RUN", "token"))
+        with pytest.raises(service.WorkLeaseLost):
+            api.pause_queue_run("RUN")
+
+
+def test_fenced_conflict_verifies_lease_and_stops_worker() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(409, json={"detail": "work lease expired"})
+
+    def verify() -> None:
+        raise service.WorkLeaseLost("lease expired")
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="http://backend"
+    ) as client:
+        api = BackendApi(
+            client,
+            owner=WorkOwner("dispatch", "RUN", "token"),
+            verify_work=verify,
+        )
+        with pytest.raises(service.WorkLeaseLost, match="expired"):
+            api.complete_run_claim("RUN", "CLAIM", "done")
+    assert calls == ["/api/runs/RUN/claims/CLAIM/complete"]
+
+
+def test_agent_client_against_fenced_backend(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api = FakeApi({"run_id": "RUN-OLD", "status": "paused"})
-    monkeypatch.setattr(service, "backend_client", FakeClient)
-    monkeypatch.setattr(service, "BackendApi", lambda _: api)
+    payloads: list[dict[str, Any]] = []
 
-    with pytest.raises(HTTPException, match="paused"):
-        service.dispatch(service.DispatchRequest(concurrency=2))
+    def invoke(payload: dict[str, Any]) -> dict[str, bool]:
+        payloads.append(payload)
+        return {"accepted": True}
 
-
-class RecoveryApi:
-    """Backend API stand-in for startup recovery tests."""
-
-    def __init__(
-        self,
-        current: dict[str, Any] | None,
-        evaluations: list[dict[str, Any]],
-    ) -> None:
-        self.current = current
-        self.evaluations = evaluations
-        self.paused_runs: list[str] = []
-        self.stopped_evaluations: list[tuple[str, str]] = []
-
-    def get_current_queue_run(self) -> dict[str, Any] | None:
-        return self.current
-
-    def pause_queue_run(self, run_id: str) -> dict[str, Any]:
-        self.paused_runs.append(run_id)
-        return {}
-
-    def list_evaluations(self) -> list[dict[str, Any]]:
-        return self.evaluations
-
-    def stop_evaluation(self, evaluation_id: str, reason: str) -> dict[str, Any]:
-        self.stopped_evaluations.append((evaluation_id, reason))
-        return {}
+    monkeypatch.setattr(invocation, "invoke_agent", invoke)
+    started = client.post("/api/dispatches", json={"concurrency": 1})
+    assert started.status_code == 200
+    run_id = started.json()["run_id"]
+    owner = WorkOwner("dispatch", run_id, payloads[0]["lease_token"])
+    api = BackendApi(cast("httpx.Client", client), owner=owner)
+    run = api.get_queue_run(run_id)
+    claim_id = run["todos"][0]["claim_id"]
+    api.start_claim(claim_id)
+    api.start_run_claim(run_id, claim_id)
+    api.record_run_activity(run_id, claim_id, "step", "working")
+    api.complete_run_claim(run_id, claim_id, "done")
+    api.fail_work(owner, "worker failed")
+    assert api.get_queue_run(run_id)["status"] == "stopped"
+    with pytest.raises(service.BackendError) as error:
+        api.record_run_activity(run_id, claim_id, "step", "stale")
+    assert error.value.status_code == 409
 
 
-def test_recover_dispatches_pauses_a_running_run_and_stops_open_evaluations(
-    monkeypatch: pytest.MonkeyPatch,
+def test_agent_pause_against_backend(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api = RecoveryApi(
-        current={"run_id": "RUN-OLD", "status": "running"},
-        evaluations=[
-            {"evaluation_id": "EVAL-1", "status": "running"},
-            {"evaluation_id": "EVAL-2", "status": "planned"},
-            {"evaluation_id": "EVAL-3", "status": "completed"},
-        ],
+    payloads: list[dict[str, Any]] = []
+
+    def invoke(payload: dict[str, Any]) -> dict[str, bool]:
+        payloads.append(payload)
+        return {"accepted": True}
+
+    monkeypatch.setattr(invocation, "invoke_agent", invoke)
+    run_id = client.post("/api/dispatches", json={"concurrency": 1}).json()["run_id"]
+    owner = WorkOwner("dispatch", run_id, payloads[0]["lease_token"])
+    stale = BackendApi(
+        cast("httpx.Client", client), owner=WorkOwner("dispatch", run_id, "stale")
     )
-    monkeypatch.setattr(service, "backend_client", FakeClient)
-    monkeypatch.setattr(service, "BackendApi", lambda _: api)
+    with pytest.raises(service.BackendError) as error:
+        stale.pause_queue_run(run_id)
+    assert error.value.status_code == 409
 
-    service._recover_dispatches()
-
-    assert api.paused_runs == ["RUN-OLD"]
-    assert {evaluation_id for evaluation_id, _ in api.stopped_evaluations} == {
-        "EVAL-1",
-        "EVAL-2",
-    }
+    api = BackendApi(cast("httpx.Client", client), owner=owner)
+    assert api.pause_queue_run(run_id)["status"] == "paused"
+    with pytest.raises(service.BackendError) as error:
+        api.release_work(owner)
+    assert error.value.status_code == 409
 
 
-def test_recover_dispatches_leaves_a_paused_run_alone(
+def test_review_activated_before_graph_resumes() -> None:
+    calls: list[str] = []
+
+    class Api:
+        def proposals(self, _round_id: str) -> list[dict[str, str]]:
+            return [{"proposal_id": "P", "kind": "configuration", "status": "approved"}]
+
+        def activate_review(self, proposal_id: str) -> dict[str, str]:
+            calls.append(proposal_id)
+            return {"status": "approved", "handler_reason": "yes"}
+
+    state = SimpleNamespace(
+        interrupts=[
+            SimpleNamespace(value={"action_requests": [{"name": "propose_change"}]})
+        ],
+        values={},
+    )
+    graph = SimpleNamespace(get_state=lambda _config: state)
+    answer = service._round_payload(Api(), graph, "R", {}, None, None, "P")  # type: ignore[arg-type]
+    assert calls == ["P"]
+    assert isinstance(answer, Command)
+    assert answer.resume == {"decisions": [{"type": "approve"}]}
+
+
+def test_wrong_review_is_never_activated() -> None:
+    class Api:
+        def proposals(self, _round_id: str) -> list[dict[str, str]]:
+            return [{"proposal_id": "P", "kind": "recipe", "status": "approved"}]
+
+        def activate_review(self, _proposal_id: str) -> None:
+            pytest.fail("wrong review was activated")
+
+    state = SimpleNamespace(
+        interrupts=[
+            SimpleNamespace(value={"action_requests": [{"name": "propose_change"}]})
+        ],
+        values={},
+    )
+    graph = SimpleNamespace(get_state=lambda _config: state)
+    with pytest.raises(RuntimeError, match="does not match"):
+        service._round_payload(Api(), graph, "R", {}, None, None, "P")  # type: ignore[arg-type]
+
+
+def test_evaluation_owner_identification(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/runs/E":
+            return httpx.Response(404, json={"detail": "not found"})
+        if request.url.path == "/api/evaluations/E":
+            return httpx.Response(200, json={"status": "running"})
+        assert request.url.path == "/api/work/heartbeat"
+        assert json.loads(request.content) == {
+            "kind": "evaluation",
+            "work_id": "E",
+            "lease_token": "T",
+        }
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        service,
+        "backend_client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="http://backend"
+        ),
+    )
+    assert service.prepare_owned_run("E", "T") == WorkOwner("evaluation", "E", "T")
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_dispatch_failure_stops_only_current_owner(
+    monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        seen.append((request.url.path, body))
+        if request.method == "GET":
+            return httpx.Response(200, json={"concurrency": 3})
+        return httpx.Response(200, json={})
+
+    @contextmanager
+    def lease(_owner: WorkOwner) -> Iterator[tuple[Any, Any]]:
+        yield lambda: None, lambda: None
+
+    def dispatch(*_args: Any) -> None:
+        if lost:
+            raise service.WorkLeaseLost("lease lost")
+        raise RuntimeError("dispatch failed")
+
+    monkeypatch.setattr(service, "maintain_work", lease)
+    monkeypatch.setattr(service, "run_dispatch", dispatch)
+    monkeypatch.setattr(
+        service,
+        "backend_client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="http://backend"
+        ),
+    )
+    owner = WorkOwner("dispatch", "RUN", "TOKEN")
+    with pytest.raises(service.WorkLeaseLost if lost else RuntimeError):
+        service.work_owned_run(owner)
+    writes = [item for item in seen if item[0] == "/api/work/fail"]
+    expected = (
+        "/api/work/fail",
+        {**owner.body(), "reason": "The agent could not finish the dispatch"},
+    )
+    assert writes == ([] if lost else [expected])
+
+
+class ParallelDispatchApi:
+    """Minimal coordinator used to test a failure with a live child worker."""
+
+    def __init__(self, terminal: threading.Event) -> None:
+        self.terminal = terminal
+        self.claims = [
+            {"claim_id": "BAD", "status": "waiting", "thread_id": None},
+            {"claim_id": "SLOW", "status": "waiting", "thread_id": None},
+        ]
+
+    def get_queue_run(self, _run_id: str) -> dict[str, Any]:
+        return {"status": "running", "concurrency": 2, "todos": self.claims}
+
+    def list_available_claims(self) -> list[dict[str, Any]]:
+        return self.claims
+
+    def start_claim(self, claim_id: str) -> dict[str, str]:
+        return {"thread_id": claim_id}
+
+    def start_run_claim(self, _run_id: str, _claim_id: str) -> None:
+        pass
+
+    def admit_breaker(self, _category: str) -> dict[str, bool]:
+        return {"allowed": True}
+
+    def complete_run_claim(self, *_args: str) -> None:
+        pass
+
+    def record_breaker_success(self, _category: str) -> dict[str, str]:
+        return {"state": "closed"}
+
+    def retry_run_claim(self, *_args: str) -> None:
+        self.terminal.set()
+        raise RuntimeError("retry failed")
+
+
+def test_dispatch_failure_waits_for_child_workers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    api = RecoveryApi(current={"run_id": "RUN-OLD", "status": "paused"}, evaluations=[])
-    monkeypatch.setattr(service, "backend_client", FakeClient)
-    monkeypatch.setattr(service, "BackendApi", lambda _: api)
-
-    service._recover_dispatches()
-
-    assert api.paused_runs == []
-
-
-class StatusApi:
-    """Backend API stand-in reporting a fixed evaluation status."""
-
-    def __init__(self, status: str) -> None:
-        self.status = status
-
-    def get_evaluation(self, evaluation_id: str) -> dict[str, Any]:
-        del evaluation_id
-        return {"status": self.status}
-
-
-def test_evaluation_should_stop_once_no_longer_running(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(service, "backend_client", FakeClient)
-
-    monkeypatch.setattr(service, "BackendApi", lambda _: StatusApi("running"))
-    assert service._evaluation_should_stop("EVAL-1") is False
-
-    monkeypatch.setattr(service, "BackendApi", lambda _: StatusApi("stopped"))
-    assert service._evaluation_should_stop("EVAL-1") is True
-
-
-def test_wait_for_backend_retries_until_the_backend_answers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    attempts: list[int] = []
+    active, terminal, release, failed = (threading.Event() for _ in range(4))
+    owner = WorkOwner("dispatch", "RUN", "TOKEN")
 
     class Client:
-        def get(self, path: str) -> None:
-            attempts.append(1)
-            if len(attempts) < 3:
-                raise httpx.ConnectError("refused")
-
         def close(self) -> None:
             pass
 
+    @contextmanager
+    def lease(_owner: WorkOwner) -> Iterator[tuple[Any, Any]]:
+        yield lambda: None, lambda: None
+
+    def worker(_api: Any, claim_id: str, _thread_id: str, _model: Any) -> str:
+        if claim_id == "SLOW":
+            active.set()
+            assert release.wait(5)
+            return "done"
+        assert active.wait(5)
+        raise RuntimeError("claim failed")
+
+    def dispatch(api: Any, run_id: str, concurrency: int) -> dict[str, object]:
+        return dispatcher.run_dispatch(
+            api,
+            run_id,
+            concurrency,
+            llm_factory=lambda: cast(Any, object()),
+            worker=worker,
+        )
+
     monkeypatch.setattr(service, "backend_client", Client)
-    monkeypatch.setattr(service.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        service, "BackendApi", lambda *args, **kwargs: ParallelDispatchApi(terminal)
+    )
+    monkeypatch.setattr(service, "maintain_work", lease)
+    monkeypatch.setattr(service, "run_dispatch", dispatch)
+    monkeypatch.setattr(service, "fail_work", lambda *_args: failed.set())
+    errors: list[Exception] = []
 
-    wait_for_backend()
+    def run() -> None:
+        try:
+            service.work_owned_run(owner)
+        except Exception as error:
+            errors.append(error)
 
-    assert len(attempts) == 3
+    thread = threading.Thread(target=run)
+    try:
+        thread.start()
+        assert terminal.wait(5)
+        assert not failed.is_set()
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert errors
+    assert failed.is_set()

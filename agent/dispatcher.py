@@ -1,8 +1,12 @@
 """Model-free bounded dispatch of durable claim graphs."""
 
+import logging
 import operator
 import time
+import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
+from threading import Event
 from typing import Annotated, Any, TypedDict, cast
 
 import httpx
@@ -12,11 +16,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from agent.api import BackendApi, BackendError, backend_client
-from agent.graph import DispatchControlError, run_durable
+from agent.claim_lease import maintain_claim_capability, maintain_claim_lease
+from agent.graph import DispatchControlError, build_graph, run_durable
 from agent.main import current_model, screening_model
 
 MAX_CONCURRENCY = 25
 DEFAULT_CONCURRENCY = 5
+logger = logging.getLogger(__name__)
 
 MAX_TRANSIENT_ATTEMPTS = 3
 TRANSIENT_BACKOFF_SECONDS = 0.5
@@ -41,6 +47,7 @@ class DispatchState(TypedDict):
     concurrency: int
     claims: list[dict[str, Any]]
     results: Annotated[list[dict[str, str]], operator.add]
+    pause_requested: Annotated[list[bool], operator.add]
 
 
 BREAKER_CATEGORIES = ("backend", "model")
@@ -48,6 +55,10 @@ BREAKER_CATEGORIES = ("backend", "model")
 
 class BreakerOpenError(Exception):
     """Signal that a dependency's circuit breaker refuses new work."""
+
+
+class ClaimTakenError(Exception):
+    """Another worker has taken the sent-back claim."""
 
 
 def failure_category(error: Exception) -> str:
@@ -79,15 +90,17 @@ def note_success(api: BackendApi) -> None:
         api.record_breaker_success(category)
 
 
-def note_failure(api: BackendApi, run_id: str, claim_id: str, error: Exception) -> None:
-    """Count an outage-type failure and pause the run when the breaker opens."""
+def note_failure(api: BackendApi, run_id: str, claim_id: str, error: Exception) -> bool:
+    """Count an outage-type failure and request a pause if the breaker opens."""
     if not is_outage(error):
-        return
+        return False
     category = failure_category(error)
     reason = f"{type(error).__name__}: {error}"
+    opened = False
     try:
         breaker = api.record_breaker_failure(category, reason)
-        if breaker["state"] == "open":
+        opened = breaker["state"] == "open"
+        if opened:
             api.record_run_activity(
                 run_id,
                 claim_id,
@@ -95,9 +108,9 @@ def note_failure(api: BackendApi, run_id: str, claim_id: str, error: Exception) 
                 f"The {category} circuit breaker opened after repeated "
                 f"failures; new work is paused. Last error: {reason}",
             )
-            api.pause_queue_run(run_id)
     except (httpx.HTTPError, BackendError):
-        return
+        pass
+    return opened
 
 
 ClaimWorker = Callable[[BackendApi, str, str, BaseChatModel], str]
@@ -108,6 +121,39 @@ def durable_worker(
 ) -> str:
     """Run one claim graph using its own durable thread."""
     return run_durable(api, claim_id, thread_id, llm)
+
+
+def sent_back_answer(
+    api: BackendApi, claim_id: str, thread_id: str, llm: BaseChatModel
+) -> dict[str, object]:
+    """Read the recorded answer only while its graph interrupt is pending."""
+    snapshot = build_graph(
+        api,
+        llm,
+        thread_id=thread_id,
+        claim_id=claim_id,
+        screening_llm=screening_model(),
+    ).get_state({"configurable": {"thread_id": thread_id}})
+    if not snapshot.interrupts:
+        raise RuntimeError("The claim has no saved handler review interrupt")
+    saved = api.get_claim(claim_id)
+    return {
+        "status": saved["sign_off_status"],
+        "handler": saved["signed_off_by"],
+        "rejection_note": saved.get("sign_off_note") or "",
+    }
+
+
+def take_sent_back(api: BackendApi, claim_id: str) -> tuple[str, str]:
+    """Lease the claim, translating a competing worker's take into a skip."""
+    token = uuid.uuid4().hex
+    try:
+        claim = api.take_sent_back_claim(claim_id, token)
+    except BackendError as error:
+        if error.status_code == 409:  # noqa: PLR2004
+            raise ClaimTakenError from error
+        raise
+    return token, str(claim["claim_lease_token"])
 
 
 def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
@@ -159,10 +205,14 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
         run_id = str(state["run_id"])
         worker_api = api
         thread_id = str(claim.get("thread_id") or claim_id)
+        leased = False
+        lease_events: list[Event] = []
+        stack = ExitStack()
+        pause_requested = False
 
         def run_once() -> str:
             """Run the worker exactly once, resuming from its latest checkpoint."""
-            nonlocal thread_id
+            nonlocal thread_id, leased, worker_api
             run = worker_api.get_queue_run(run_id)
             if run.get("status", "running") != "running":
                 raise DispatchControlError(
@@ -173,23 +223,53 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             )
             admit_work(worker_api)
             if claim.get("status") == "waiting":
-                started = worker_api.start_claim(claim_id)
-                thread_id = str(started["thread_id"])
+                if worker_api.claim_id != claim_id:
+                    started = worker_api.start_claim(claim_id)
+                    thread_id = str(started["thread_id"])
+                    token = str(started["claim_lease_token"])
+                    worker_api = worker_api.for_claim(claim_id, token)
+                    lease_events.append(
+                        stack.enter_context(
+                            maintain_claim_capability(worker_api, claim_id, token)
+                        )
+                    )
+            elif not leased:
+                token, capability = take_sent_back(worker_api, claim_id)
+                worker_api = worker_api.for_claim(claim_id, capability)
+                leased = True
+                lease_events.append(
+                    stack.enter_context(
+                        maintain_claim_lease(worker_api, claim_id, token)
+                    )
+                )
+                lease_events.append(
+                    stack.enter_context(
+                        maintain_claim_capability(worker_api, claim_id, capability)
+                    )
+                )
             if todo.get("status", "to_do") == "to_do":
                 worker_api.start_run_claim(run_id, claim_id)
             llm = llm_factory()
             if worker is durable_worker:
 
                 def control() -> None:
+                    if any(event.is_set() for event in lease_events):
+                        raise RuntimeError("The claim lease could not be renewed")
                     current = worker_api.get_queue_run(run_id)
                     if current["status"] in {"paused", "cancelled"}:
                         raise DispatchControlError(current["status"])
 
+                answer = (
+                    sent_back_answer(worker_api, claim_id, thread_id, llm)
+                    if leased
+                    else None
+                )
                 return run_durable(
                     worker_api,
                     claim_id,
                     thread_id,
                     llm,
+                    resume=answer,
                     run_id=run_id,
                     control=control,
                     screening_llm=screening_model(),
@@ -201,7 +281,7 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             while True:
                 try:
                     reply = run_once()
-                except (DispatchControlError, BreakerOpenError):
+                except (DispatchControlError, BreakerOpenError, ClaimTakenError):
                     raise
                 except Exception as error:
                     attempts += 1
@@ -217,8 +297,10 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
             result = control_error.status
         except BreakerOpenError:
             result = "deferred"
+        except ClaimTakenError:
+            result = "deferred"
         except Exception as error:
-            if is_transient(error):
+            if leased or is_transient(error):
                 # Retries from the latest checkpoint are exhausted; leave the
                 # claim in progress rather than failed, and keep the rest of
                 # the dispatch running.
@@ -233,13 +315,29 @@ def build_dispatcher(  # noqa: C901, PLR0912, PLR0915
                     except Exception as retried_error:
                         reason = f"{type(retried_error).__name__}: {retried_error}"
                         worker_api.retry_run_claim(run_id, claim_id, reason)
-                        note_failure(worker_api, run_id, claim_id, retried_error)
+                        pause_requested = note_failure(
+                            worker_api, run_id, claim_id, retried_error
+                        )
                         result = "failed"
                     else:
                         worker_api.complete_run_claim(run_id, claim_id, reply)
                         note_success(worker_api)
                         result = "completed"
-        return {"results": [{"claim_id": claim_id, "status": result}]}
+        finally:
+            stack.close()
+            if worker_api.claim_id == claim_id and worker_api.claim_lease_token:
+                try:
+                    worker_api.release_claim_capability(
+                        claim_id, worker_api.claim_lease_token
+                    )
+                except Exception:
+                    logger.warning(
+                        "Could not release claim capability for %s", claim_id
+                    )
+        return {
+            "results": [{"claim_id": claim_id, "status": result}],
+            "pause_requested": [pause_requested],
+        }
 
     builder = StateGraph(DispatchState)
     builder.add_node("list_work", cast(Any, list_work))
@@ -298,7 +396,9 @@ def run_dispatch(
     )
     run = api.get_queue_run(run_id)
     deferred = any(item["status"] == "deferred" for item in result.get("results", []))
-    if deferred and run["status"] == "running":
+    if (deferred or any(result.get("pause_requested", []))) and run[
+        "status"
+    ] == "running":
         api.pause_queue_run(run_id)
     elif run["status"] == "running":
         api.complete_queue_run(

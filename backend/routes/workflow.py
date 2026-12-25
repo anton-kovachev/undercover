@@ -1,16 +1,23 @@
 """Operations that move a claim forward."""
 
-import contextlib
+import logging
 from typing import cast
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
-from backend.dependencies import AgentKeyDep, CurrentHandlerDep, WorkflowDep
+from backend.claim_coordination import ClaimCoordinator
+from backend.dependencies import (
+    AgentKeyDep,
+    CurrentHandlerDep,
+    DatabaseDep,
+    WorkflowDep,
+)
 from backend.models import (
     Claim,
-    ClaimErrorRequest,
+    ClaimLeaseRequest,
     ClaimSource,
     ClaimSourceRequest,
+    ClaimStarted,
     DecisionRequest,
     Event,
     EventRequest,
@@ -19,17 +26,77 @@ from backend.models import (
     PaymentRequest,
     SignOffRejectionRequest,
     SignOffRequest,
+    WorkLeaseRequest,
 )
 from backend.runner import ResumeRunner
+from backend.work_coordination import WorkLease
 from backend.workflow import ClaimWorkflow
 
 router = APIRouter(prefix="/api/claims/{claim_id}")
+logger = logging.getLogger(__name__)
 
 
 @router.post("/start", operation_id="start_claim")
-def start_claim(claim_id: str, workflow: WorkflowDep, _: AgentKeyDep) -> Claim:
-    """Mark a waiting claim as in progress."""
-    return workflow.start(claim_id)
+def start_claim(
+    claim_id: str,
+    request: WorkLeaseRequest,
+    workflow: WorkflowDep,
+    _: AgentKeyDep,
+) -> ClaimStarted:
+    """Start an eligible claim under a backend-owned global run."""
+    parent = WorkLease(request.kind, request.work_id, request.lease_token, 0, None)
+    return workflow.start_owned(claim_id, parent=parent)
+
+
+@router.post("/start-direct", operation_id="start_direct_claim")
+def start_direct_claim(
+    claim_id: str, workflow: WorkflowDep, _: AgentKeyDep
+) -> ClaimStarted:
+    """Start a waiting claim as one independently leased worker."""
+    return workflow.start_owned(claim_id)
+
+
+@router.post("/take", operation_id="take_sent_back_claim")
+def take_claim(
+    claim_id: str, request: ClaimLeaseRequest, workflow: WorkflowDep, _: AgentKeyDep
+) -> ClaimStarted:
+    """Atomically take a sent-back claim or reclaim an expired lease."""
+    return workflow.take_sent_back(claim_id, request.token)
+
+
+@router.post("/resume-lease", operation_id="take_signed_off_claim")
+def take_signed_off_claim(
+    claim_id: str, workflow: WorkflowDep, _: AgentKeyDep
+) -> ClaimStarted:
+    """Take a signed-off claim for its independent graph resume."""
+    return workflow.take_signed_off(claim_id)
+
+
+@router.post("/heartbeat", operation_id="heartbeat_claim")
+def heartbeat_claim(
+    claim_id: str, request: ClaimLeaseRequest, workflow: WorkflowDep, _: AgentKeyDep
+) -> None:
+    """Renew the lease held by the current worker."""
+    workflow.heartbeat_claim(claim_id, request.token)
+
+
+@router.post("/work-heartbeat", operation_id="heartbeat_claim_work")
+def heartbeat_claim_work(
+    claim_id: str, request: ClaimLeaseRequest, db: DatabaseDep, _: AgentKeyDep
+) -> None:
+    """Renew the backend-issued capability for a claim worker."""
+    with db.transaction():
+        ClaimCoordinator(db).heartbeat(claim_id, request.token)
+
+
+@router.post("/work-release", operation_id="release_claim_work")
+def release_claim_work(
+    claim_id: str, request: ClaimLeaseRequest, db: DatabaseDep, _: AgentKeyDep
+) -> None:
+    """Release only this claim worker's capability."""
+    with db.transaction():
+        if not ClaimCoordinator(db).release(claim_id, request.token):
+            raise HTTPException(409, "The claim capability is not current")
 
 
 @router.post("/decision", operation_id="record_decision")
@@ -130,7 +197,7 @@ def _dispatch_resume(  # noqa: PLR0913, PLR0917
 ) -> None:
     """Dispatch a saved sign-off without delaying the API response."""
     runner = getattr(request.app.state, "resume_runner", None)
-    if runner is not None and claim.thread_id and claim.status != "decided":
+    if runner is not None and claim.thread_id:
         background.add_task(
             _resume_or_record_failure,
             runner,
@@ -152,20 +219,9 @@ def _resume_or_record_failure(  # noqa: PLR0913, PLR0917
     handler_id: str,
     note: str,
 ) -> None:
-    """Run the resume dispatch, recording a retryable error if it fails.
-
-    The sign-off response has already been sent by the time this runs, so a
-    dispatch failure must not only raise - it needs to leave a durable,
-    retryable trace a handler (or `retry-failed`) can act on.
-    """
+    """Run the resume dispatch without changing the committed handler decision."""
     try:
         resume = cast("ResumeRunner", runner)
         resume(claim_id, thread_id, status, handler_id, note)
     except Exception as error:  # noqa: BLE001
-        with contextlib.suppress(Exception):
-            workflow.mark_error(
-                claim_id,
-                ClaimErrorRequest(
-                    reason=f"Resuming the agent service after sign-off failed: {error}"
-                ),
-            )
+        logger.warning("Could not resume claim %s after sign-off: %s", claim_id, error)

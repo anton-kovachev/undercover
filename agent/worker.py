@@ -5,12 +5,13 @@ import sys
 import uuid
 
 from agent.api import BackendApi, backend_client
+from agent.claim_lease import maintain_claim_capability
 from agent.graph import run_durable
 from agent.main import model, screening_model
-from agent.queue import work_queue as run_queue
+from agent.queue import QueueOutcome, run_all_queue, run_capped_queue
 
-logger = logging.getLogger(__name__)
 QUEUE_CAP_ARGUMENTS = 2
+logger = logging.getLogger(__name__)
 
 
 def waiting_claims() -> list[dict[str, object]]:
@@ -34,33 +35,31 @@ def run(claim_id: str, thread_id: str) -> str:
     client = backend_client()
     try:
         api = BackendApi(client)
-        claim = api.get_claim(claim_id)
-        if claim["status"] == "waiting":
-            started = api.start_claim(claim_id)
-            thread_id = str(started["thread_id"])
-        return run_durable(
-            api,
-            claim_id,
-            thread_id,
-            model(),
-            screening_llm=screening_model(),
-        )
+        started = api.start_direct_claim(claim_id)
+        thread_id = str(started["thread_id"])
+        token = str(started["claim_lease_token"])
+        api = api.for_claim(claim_id, token)
+        try:
+            with maintain_claim_capability(api, claim_id, token):
+                return run_durable(
+                    api,
+                    claim_id,
+                    thread_id,
+                    model(),
+                    screening_llm=screening_model(),
+                )
+        finally:
+            try:
+                api.release_claim_capability(claim_id, token)
+            except Exception:
+                logger.warning("Could not release claim capability for %s", claim_id)
     finally:
         client.close()
 
 
-def work_queue() -> int:
-    """Decide each waiting claim, carrying on past a failure. Returns failures."""
-    failures = 0
-    for claim in waiting_claims():
-        claim_id = str(claim["claim_id"])
-        thread_id = str(claim.get("thread_id") or f"{claim_id}-{uuid.uuid4().hex[:8]}")
-        try:
-            run(claim_id, thread_id)
-        except Exception:
-            logger.exception("Claim %s failed", claim_id)
-            failures += 1
-    return failures
+def work_queue() -> QueueOutcome:
+    """Run an initial snapshot of the queue in backend-coordinated batches."""
+    return run_all_queue()
 
 
 def main() -> None:
@@ -68,12 +67,18 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     arguments = sys.argv[1:]
     if len(arguments) == QUEUE_CAP_ARGUMENTS and arguments[0] == "--cap":
-        print(run_queue(int(arguments[1])))
+        result = run_capped_queue(int(arguments[1]))
+        print(result.summary)
+        if result.failed:
+            sys.exit(1)
         return
     if arguments:
         print(run(arguments[0], f"{arguments[0]}-{uuid.uuid4().hex[:8]}"))
         return
-    sys.exit(1 if work_queue() else 0)
+    result = work_queue()
+    print(result.summary)
+    if result.failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

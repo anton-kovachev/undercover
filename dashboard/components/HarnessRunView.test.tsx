@@ -132,6 +132,22 @@ it("clears the panel once the newest run was cancelled", async () => {
   expect(container.innerHTML).toBe("");
 });
 
+it("shows why a dispatch was stopped", async () => {
+  stubFetch({
+    "GET /api/runs/current": {
+      ...run,
+      status: "stopped",
+      summary: "The agent stopped sending heartbeats.",
+    },
+  });
+  render(<HarnessRunView />);
+
+  expect(
+    await screen.findByText("The agent stopped sending heartbeats."),
+  ).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Pause run" })).toBeNull();
+});
+
 it("explains in plain language that an open breaker paused new work", async () => {
   stubFetch({
     "GET /api/runs/current": { ...run, status: "paused" },

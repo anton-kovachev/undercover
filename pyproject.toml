@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "bedrock-agentcore>=1.24.0,<1.25.0",
     "boto3>=1.43.108",
     "claude-agent-sdk>=0.2.161",
     "deepagents>=0.7.19",
@@ -49,6 +50,7 @@ context = [
     "pyyaml>=6.0.3",
 ]
 server = [
+    "boto3>=1.43.108",
     "fastapi>=0.141.1",
     "httpx>=0.28.1",
     "mangum>=0.22.0",
@@ -60,9 +62,28 @@ server = [
     "sqlalchemy>=2.1.3",
     "uvicorn>=0.54.0",
 ]
+runtime = [
+    "bedrock-agentcore>=1.24.0,<1.25.0",
+    "boto3>=1.43.108",
+    "fastapi>=0.141.1",
+    "httpx>=0.28.1",
+    "langchain>=1.4.2",
+    "langchain-core>=1.3.0",
+    "langchain-openai>=1.6.2",
+    "langfuse>=4.16.0",
+    "langgraph>=1.2.12",
+    "langgraph-checkpoint-postgres>=3.1.2",
+    "mcp>=1.30.0",
+    "ollama>=0.6.2",
+    "openai>=3.19.2",
+    "psycopg[binary]>=3.3.6",
+    "psycopg-pool>=3.2.6",
+    "pydantic>=2.12.0",
+    "python-dotenv>=1.2.3",
+]
 
 [tool.ruff]
-include = ["backend/**/*.py", "agent/**/*.py", "context/**/*.py"]
+include = ["backend/**/*.py", "agent/**/*.py", "context/**/*.py", "runtime/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "SIM", "UP", "PL", "S", "PT", "FAST", "C90", "PLR1702"]
@@ -88,7 +109,7 @@ omit = ["*/tests/*"]
 fail_under = 80
 
 [tool.pyright]
-include = ["backend", "agent", "context"]
+include = ["backend", "agent", "context", "runtime"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"

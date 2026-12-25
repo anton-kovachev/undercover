@@ -15,6 +15,7 @@ from backend.models import (
     RunStatus,
     TodoStatus,
 )
+from backend.work_coordination import WorkCoordinator, WorkLease
 from backend.workflow import CONFLICT, UNPROCESSABLE, WorkflowError
 
 MAX_AUTOMATIC_FAILURES = 2
@@ -38,47 +39,62 @@ class HarnessRepository:
     def start(self, claim_cap: int) -> HarnessRun:
         """Create one active run with up to the requested eligible claims."""
         with self._db.transaction():
-            active = self._db.fetch_one(
-                "SELECT run_id FROM harness_runs WHERE status IN (?, ?, ?) "
-                "ORDER BY created_at DESC LIMIT 1",
-                (RunStatus.PLANNED, RunStatus.RUNNING, RunStatus.PAUSED),
-            )
-            if active is not None:
-                raise WorkflowError(CONFLICT, "A harness run is already active")
-            available = self.available_claims()
-            if claim_cap > len(available):
-                raise WorkflowError(
-                    UNPROCESSABLE,
-                    f"The cap cannot exceed the {len(available)} available claims",
-                )
-            claims = available[:claim_cap]
-            if not claims:
-                raise WorkflowError(CONFLICT, "There are no waiting claims to run")
-            timestamp = now()
             run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
+            self.start_in_transaction(run_id, claim_cap, 1)
+        return self.get(run_id)
+
+    def start_in_transaction(
+        self,
+        run_id: str,
+        claim_cap: int,
+        concurrency: int,
+        *,
+        claim_ids: set[str] | None = None,
+    ) -> HarnessRun:
+        """Create a run while the caller owns the coordination transaction."""
+        active = self._db.fetch_one(
+            "SELECT run_id FROM harness_runs WHERE status IN (?, ?, ?) "
+            "ORDER BY created_at DESC LIMIT 1",
+            (RunStatus.PLANNED, RunStatus.RUNNING, RunStatus.PAUSED),
+        )
+        if active is not None:
+            raise WorkflowError(CONFLICT, "A harness run is already active")
+        available = self.available_claims()
+        if claim_ids is not None:
+            available = [claim for claim in available if claim.claim_id in claim_ids]
+        if claim_cap > len(available):
+            raise WorkflowError(
+                UNPROCESSABLE,
+                f"The cap cannot exceed the {len(available)} available claims",
+            )
+        claims = available[:claim_cap]
+        if not claims:
+            raise WorkflowError(CONFLICT, "There are no waiting claims to run")
+        timestamp = now()
+        self._db.execute(
+            "INSERT INTO harness_runs "
+            "(run_id, status, claim_cap, created_at, updated_at, "
+            "configuration_version, concurrency) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                RunStatus.RUNNING,
+                claim_cap,
+                timestamp,
+                timestamp,
+                self._current_configuration_version(),
+                concurrency,
+            ),
+        )
+        for claim in claims:
             self._db.execute(
-                "INSERT INTO harness_runs "
-                "(run_id, status, claim_cap, created_at, updated_at, "
-                "configuration_version) VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    run_id,
-                    RunStatus.RUNNING,
-                    claim_cap,
-                    timestamp,
-                    timestamp,
-                    self._current_configuration_version(),
-                ),
+                "INSERT INTO harness_todos "
+                "(run_id, claim_id, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (run_id, claim.claim_id, TodoStatus.TO_DO, timestamp, timestamp),
             )
-            for claim in claims:
-                self._db.execute(
-                    "INSERT INTO harness_todos "
-                    "(run_id, claim_id, status, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (run_id, claim.claim_id, TodoStatus.TO_DO, timestamp, timestamp),
-                )
-            self._add_activity(
-                run_id, None, "coordinator", "run_started", "Queue run started"
-            )
+        self._add_activity(
+            run_id, None, "coordinator", "run_started", "Queue run started"
+        )
         return self.get(run_id)
 
     def _current_configuration_version(self) -> int:
@@ -88,20 +104,25 @@ class HarnessRepository:
         return int(row["version"]) if row else 1
 
     def available_claims(self) -> list[AvailableClaim]:
-        """Return waiting claims that have not been disabled from automatic work."""
+        """Return waiting, sent-back and stale leased claims eligible for work."""
+        cutoff = (self._clock() - timedelta(minutes=5)).isoformat()
         rows = self._db.fetch_all(
             "SELECT claims.claim_id, claim_harness.next_attempt_at, "
             "claims.status, claims.submitted_on, claims.thread_id "
             "FROM claims LEFT JOIN claim_harness "
             "ON claims.claim_id = claim_harness.claim_id "
-            "WHERE claims.status = 'waiting' "
+            "WHERE (claims.status IN ('waiting', 'sent_back') OR "
+            "(claims.status = 'in_progress' AND EXISTS "
+            "(SELECT 1 FROM claim_resume_leases WHERE "
+            "claim_resume_leases.claim_id = claims.claim_id "
+            "AND claim_resume_leases.heartbeat_at < ?))) "
             "AND NOT EXISTS (SELECT 1 FROM evaluation_claims "
             "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
             "AND COALESCE(claim_harness.retry_disabled, 0) = 0 "
             "AND (claim_harness.next_attempt_at IS NULL "
             "OR claim_harness.next_attempt_at <= ?) "
             "ORDER BY claims.submitted_on, claims.claim_id",
-            (now(),),
+            (cutoff, now()),
         )
         return [AvailableClaim.model_validate(dict(row)) for row in rows]
 
@@ -151,9 +172,18 @@ class HarnessRepository:
             raise WorkflowError(404, f"Harness run {run_id} not found")
         return self._add_activity(run_id, claim_id, source, kind, message)
 
-    def begin_claim(self, run_id: str, claim_id: str) -> None:
+    def _require_owner(self, run_id: str, lease_token: str | None) -> None:
+        if lease_token is not None:
+            WorkCoordinator(self._db).require_active(
+                WorkLease("dispatch", run_id, lease_token, 0, None)
+            )
+
+    def begin_claim(
+        self, run_id: str, claim_id: str, lease_token: str | None = None
+    ) -> None:
         """Mark one planned claim as in progress."""
         with self._db.transaction():
+            self._require_owner(run_id, lease_token)
             self._require_todo(run_id, claim_id, TodoStatus.TO_DO)
             self._claims.clear_error(claim_id)
             self._claims.set_status(claim_id, ClaimStatus.IN_PROGRESS)
@@ -162,16 +192,22 @@ class HarnessRepository:
                 run_id, claim_id, "coordinator", "claim_started", "Claim work started"
             )
 
-    def finish_claim(self, run_id: str, claim_id: str, outcome: str) -> None:
+    def finish_claim(
+        self, run_id: str, claim_id: str, outcome: str, lease_token: str | None = None
+    ) -> None:
         """Mark a claim's to-do item done after the worker reaches an outcome."""
         with self._db.transaction():
+            self._require_owner(run_id, lease_token)
             self._require_todo(run_id, claim_id, TodoStatus.IN_PROGRESS)
             self._set_todo(run_id, claim_id, TodoStatus.DONE, outcome)
             self._add_activity(run_id, claim_id, "coordinator", "claim_done", outcome)
 
-    def retry_claim(self, run_id: str, claim_id: str, reason: str) -> None:
+    def retry_claim(
+        self, run_id: str, claim_id: str, reason: str, lease_token: str | None = None
+    ) -> None:
         """Return a failed claim to waiting with an exponential retry delay."""
         with self._db.transaction():
+            self._require_owner(run_id, lease_token)
             self._require_todo(run_id, claim_id, TodoStatus.IN_PROGRESS)
             row = self._db.fetch_one(
                 "SELECT attempt_count FROM claim_harness WHERE claim_id = ?",
@@ -204,9 +240,12 @@ class HarnessRepository:
                 run_id, claim_id, "coordinator", "retry_scheduled", reason
             )
 
-    def leave_for_handler(self, run_id: str, claim_id: str, reason: str) -> None:
+    def leave_for_handler(
+        self, run_id: str, claim_id: str, reason: str, lease_token: str | None = None
+    ) -> None:
         """Stop automatic retries for a claim and leave it visible to handlers."""
         with self._db.transaction():
+            self._require_owner(run_id, lease_token)
             todo = self._todo(run_id, claim_id)
             if todo is None:
                 raise WorkflowError(404, f"Claim {claim_id} is not in run {run_id}")
@@ -216,49 +255,69 @@ class HarnessRepository:
     def complete(self, run_id: str, summary: str) -> HarnessRun:
         """Persist the final handler summary once no work remains in progress."""
         with self._db.transaction():
-            run = self.get(run_id)
-            if any(
-                todo.status in (TodoStatus.IN_PROGRESS, TodoStatus.TO_DO)
-                for todo in run.todos
-            ):
-                raise WorkflowError(
-                    CONFLICT, "The run still has unprocessed or in-progress claims"
-                )
-            timestamp = now()
-            self._db.execute(
-                "UPDATE harness_runs SET status = ?, summary = ?, updated_at = ? "
-                "WHERE run_id = ?",
-                (RunStatus.COMPLETED, summary, timestamp, run_id),
+            self.complete_in_transaction(run_id, summary)
+        return self.get(run_id)
+
+    def complete_in_transaction(self, run_id: str, summary: str) -> HarnessRun:
+        """Complete a run in the caller's coordination transaction."""
+        run = self.get(run_id)
+        if run.status != RunStatus.RUNNING:
+            raise WorkflowError(CONFLICT, f"The run is {run.status}, not running")
+        if any(
+            todo.status in (TodoStatus.IN_PROGRESS, TodoStatus.TO_DO)
+            for todo in run.todos
+        ):
+            raise WorkflowError(
+                CONFLICT, "The run still has unprocessed or in-progress claims"
             )
-            self._add_activity(run_id, None, "coordinator", "run_completed", summary)
+        timestamp = now()
+        updated = self._db.fetch_one(
+            "UPDATE harness_runs SET status = ?, summary = ?, updated_at = ? "
+            "WHERE run_id = ? AND status = ? RETURNING run_id",
+            (RunStatus.COMPLETED, summary, timestamp, run_id, RunStatus.RUNNING),
+        )
+        if updated is None:
+            raise WorkflowError(CONFLICT, "The run is no longer running")
+        self._add_activity(run_id, None, "coordinator", "run_completed", summary)
         return self.get(run_id)
 
     def pause(self, run_id: str) -> HarnessRun:
         """Pause a running queue run without clearing claim checkpoints."""
         with self._db.transaction():
-            self._require_run_status(run_id, RunStatus.RUNNING)
-            timestamp = now()
-            self._db.execute(
-                "UPDATE harness_runs SET status = ?, updated_at = ? WHERE run_id = ?",
-                (RunStatus.PAUSED, timestamp, run_id),
-            )
-            self._add_activity(
-                run_id, None, "coordinator", "run_paused", "Queue run paused"
-            )
+            self.pause_in_transaction(run_id)
+        return self.get(run_id)
+
+    def pause_in_transaction(self, run_id: str) -> HarnessRun:
+        """Pause within the caller's coordination transaction."""
+        self._require_run_status(run_id, RunStatus.RUNNING)
+        timestamp = now()
+        self._db.execute(
+            "UPDATE harness_runs SET status = ?, updated_at = ? WHERE run_id = ?",
+            (RunStatus.PAUSED, timestamp, run_id),
+        )
+        self._add_activity(
+            run_id, None, "coordinator", "run_paused", "Queue run paused"
+        )
         return self.get(run_id)
 
     def resume(self, run_id: str) -> HarnessRun:
         """Resume a paused queue run from its saved claim checkpoints."""
         with self._db.transaction():
-            self._require_run_status(run_id, RunStatus.PAUSED)
-            timestamp = now()
-            self._db.execute(
-                "UPDATE harness_runs SET status = ?, updated_at = ? WHERE run_id = ?",
-                (RunStatus.RUNNING, timestamp, run_id),
-            )
-            self._add_activity(
-                run_id, None, "coordinator", "run_resumed", "Queue run resumed"
-            )
+            self.resume_in_transaction(run_id, 1)
+        return self.get(run_id)
+
+    def resume_in_transaction(self, run_id: str, concurrency: int) -> HarnessRun:
+        """Resume under the caller's coordination transaction."""
+        self._require_run_status(run_id, RunStatus.PAUSED)
+        timestamp = now()
+        self._db.execute(
+            "UPDATE harness_runs SET status = ?, updated_at = ?, concurrency = ? "
+            "WHERE run_id = ?",
+            (RunStatus.RUNNING, timestamp, concurrency, run_id),
+        )
+        self._add_activity(
+            run_id, None, "coordinator", "run_resumed", "Queue run resumed"
+        )
         return self.get(run_id)
 
     def cancel(self, run_id: str) -> HarnessRun:

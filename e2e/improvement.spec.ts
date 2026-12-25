@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-
-const BACKEND = "http://127.0.0.1:8100";
+import { BACKEND, invocationOwner } from "./work";
 
 // These tests each start and finish their own improvement round (only one can
 // be open at a time), simulating the improver service's API calls directly
@@ -12,9 +11,28 @@ test.afterEach(async ({ request }) => {
   );
   const round = (await current.json()) as { round_id: string } | null;
   if (round) {
-    await request.post(
+    const stopped = await request.post(
       `${BACKEND}/api/improvement/rounds/${round.round_id}/stop`,
     );
+    expect(stopped.ok(), await stopped.text()).toBe(true);
+    for (const operation of ["carry_round_on", "work_round"] as const) {
+      const invocation = await request.get(
+        `${BACKEND}/__e2e/invocations/${operation}/${round.round_id}`,
+      );
+      if (invocation.ok()) {
+        const payload = (await invocation.json()) as { lease_token: string };
+        const released = await request.post(`${BACKEND}/api/work/release`, {
+          data: {
+            kind: "round",
+            work_id: round.round_id,
+            lease_token: payload.lease_token,
+          },
+        });
+        if (released.ok()) break;
+        // A proposal releases its original lease before a review starts.
+        expect(released.status()).toBe(409);
+      }
+    }
   }
 });
 
@@ -27,6 +45,12 @@ test("a senior handler approves a proposal and the decision survives a reload", 
   });
   expect(started.ok()).toBe(true);
   const round = (await started.json()) as { round_id: string };
+  const owner = await invocationOwner(
+    request,
+    "work_round",
+    "round",
+    round.round_id,
+  );
 
   const proposed = await request.post(
     `${BACKEND}/api/improvement/rounds/${round.round_id}/proposals/configuration`,
@@ -37,6 +61,7 @@ test("a senior handler approves a proposal and the decision survives a reload", 
         reasoning_effort: "medium",
         change_summary: "Ask for receipts over $500",
         reason: "Receipts were missed on several claims",
+        lease_token: owner.lease_token,
       },
     },
   );
@@ -76,8 +101,15 @@ test("a senior handler rejects a proposal with a reason", async ({
   const started = await request.post(`${BACKEND}/api/improvement/rounds`, {
     data: { reason: "Improve accuracy" },
   });
+  expect(started.ok(), await started.text()).toBe(true);
   const round = (await started.json()) as { round_id: string };
-  await request.post(
+  const owner = await invocationOwner(
+    request,
+    "work_round",
+    "round",
+    round.round_id,
+  );
+  const proposed = await request.post(
     `${BACKEND}/api/improvement/rounds/${round.round_id}/proposals/configuration`,
     {
       data: {
@@ -86,9 +118,11 @@ test("a senior handler rejects a proposal with a reason", async ({
         reasoning_effort: "medium",
         change_summary: "Decline anything unclear",
         reason: "Fewer mistakes on ambiguous claims",
+        lease_token: owner.lease_token,
       },
     },
   );
+  expect(proposed.ok(), await proposed.text()).toBe(true);
 
   await page.goto("/improvement");
   await expect(page.getByText("Proposal awaiting approval")).toBeVisible();
@@ -110,7 +144,14 @@ test("concluding a round without a clear improvement rolls back the version", as
   const started = await request.post(`${BACKEND}/api/improvement/rounds`, {
     data: { reason: "Improve accuracy" },
   });
+  expect(started.ok(), await started.text()).toBe(true);
   const round = (await started.json()) as { round_id: string };
+  const owner = await invocationOwner(
+    request,
+    "work_round",
+    "round",
+    round.round_id,
+  );
   const proposed = await request.post(
     `${BACKEND}/api/improvement/rounds/${round.round_id}/proposals/configuration`,
     {
@@ -120,24 +161,41 @@ test("concluding a round without a clear improvement rolls back the version", as
         reasoning_effort: "medium",
         change_summary: "Try something new",
         reason: "Exploring an alternative wording",
+        lease_token: owner.lease_token,
       },
     },
   );
+  expect(proposed.ok(), await proposed.text()).toBe(true);
   const proposal = (await proposed.json()) as { proposal_id: string };
-  await request.post(
-    `${BACKEND}/api/improvement/proposals/${proposal.proposal_id}/record-decision`,
-    { data: { handler_id: "HDL-1", approved: true, reason: "Try it" } },
+  const decision = await request.post(
+    `${BACKEND}/api/improvement/proposals/${proposal.proposal_id}/decision`,
+    { data: { approved: true, reason: "Try it" } },
   );
+  expect(decision.ok(), await decision.text()).toBe(true);
+  const resumedOwner = await invocationOwner(
+    request,
+    "carry_round_on",
+    "round",
+    round.round_id,
+  );
+  const activated = await request.post(
+    `${BACKEND}/api/improvement/proposals/${proposal.proposal_id}/activate-review`,
+    { data: resumedOwner },
+  );
+  expect(activated.ok(), await activated.text()).toBe(true);
 
   // No evaluations were run for the tried version, so nothing is "better"
   // and the rule rolls it back.
   const concluded = await request.post(
     `${BACKEND}/api/improvement/rounds/${round.round_id}/conclude`,
+    { data: resumedOwner },
   );
   expect(concluded.ok()).toBe(true);
-  await request.post(
+  const finished = await request.post(
     `${BACKEND}/api/improvement/rounds/${round.round_id}/finish`,
+    { data: resumedOwner },
   );
+  expect(finished.ok(), await finished.text()).toBe(true);
 
   await page.goto("/improvement");
   const row = page.locator("tr", { hasText: round.round_id });

@@ -1,5 +1,10 @@
 export type ClaimStatus =
-  "waiting" | "in_progress" | "waiting_for_sign_off" | "decided" | "error";
+  | "waiting"
+  | "in_progress"
+  | "waiting_for_sign_off"
+  | "sent_back"
+  | "decided"
+  | "error";
 
 export type Decision = "approve" | "decline" | "refer";
 
@@ -62,6 +67,19 @@ export interface CalculationStep {
   amount: number;
 }
 
+export interface ClaimDecisionReview {
+  review_id: string;
+  decision: Decision;
+  payout: number | null;
+  reason: string | null;
+  policy_section: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  handler_name: string;
+  note: string;
+  created_at: string;
+}
+
 export interface Claim extends ClaimSummary {
   policy_id: string;
   customer_id: string;
@@ -79,6 +97,7 @@ export interface Claim extends ClaimSummary {
   paid_at: string | null;
   error_reason: string | null;
   events: ClaimEvent[];
+  decision_history?: ClaimDecisionReview[];
   sources?: ClaimSource[];
   decided_by?: string | null;
   manual_version?: string | null;
@@ -252,7 +271,13 @@ export interface RunStarted {
 }
 
 export type HarnessRunStatus =
-  "planned" | "running" | "paused" | "completed" | "failed" | "cancelled";
+  | "planned"
+  | "running"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "stopped";
 
 export type HarnessTodoStatus =
   "to_do" | "in_progress" | "done" | "left_for_handler" | "cancelled";

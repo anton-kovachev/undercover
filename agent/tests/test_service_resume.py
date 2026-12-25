@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from agent import service
 from agent.api import BackendApi
 from agent.graph import run_durable
+from agent.tests.helpers import start_direct_claim
 from agent.tests.test_graph import GraphStub, decision_message
 
 CLAIM = "CLM-1003"
@@ -34,7 +35,7 @@ def test_replaying_resume_after_sign_off_does_not_pay_twice(
     """A duplicated `/resume` delivery (e.g. a retried webhook) must be a no-op."""
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     api = BackendApi(cast("httpx.Client", durable_client))
-    api.start_claim(CLAIM)
+    api = start_direct_claim(api, CLAIM)
 
     first_run = run_durable(
         api,
@@ -59,6 +60,7 @@ def test_replaying_resume_after_sign_off_does_not_pay_twice(
         ]
     )
     monkeypatch.setattr(service, "current_model", lambda: next(models))
+    monkeypatch.setattr(service, "screening_model", lambda: None)
 
     request = service.ResumeRequest(
         claim_id=CLAIM, thread_id=THREAD, status="approved", handler_id="HND-01"
@@ -71,3 +73,55 @@ def test_replaying_resume_after_sign_off_does_not_pay_twice(
     assert second == {"result": "The claim was approved and paid."}
     claim = durable_client.get(f"/api/claims/{CLAIM}").json()
     assert claim["paid_amount"] == 1250
+
+
+def test_resume_claim_uses_saved_answer_and_refuses_unpaused_claim(
+    durable_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
+    api = BackendApi(cast("httpx.Client", durable_client))
+    api = start_direct_claim(api, CLAIM)
+    thread = str(api.get_claim(CLAIM)["thread_id"])
+    run_durable(
+        api,
+        CLAIM,
+        thread,
+        GraphStub(messages=iter([decision_message(CLAIM, 1250)])),
+    )
+    assert (
+        durable_client.post(
+            f"/api/claims/{CLAIM}/sign-off", json={"handler_id": "HND-01"}
+        ).status_code
+        == 200
+    )
+    monkeypatch.setattr(
+        service, "backend_client", lambda: _NonClosingClient(durable_client)
+    )
+    monkeypatch.setattr(service, "current_model", lambda: GraphStub(messages=iter([])))
+    monkeypatch.setattr(service, "screening_model", lambda: None)
+    submitted: list[tuple[service.ResumeRequest, str | None, str | None]] = []
+    monkeypatch.setattr(
+        service._resume_pool,
+        "submit",
+        lambda _fn, request, token, capability: submitted.append(
+            (request, token, capability)
+        ),
+    )
+    assert service.resume_claim(service.ClaimResumeRequest(claim_id=CLAIM)) == {
+        "status": "accepted"
+    }
+    resume_request, token, capability = submitted[0]
+    assert resume_request.status == "approved"
+    assert resume_request.handler_id == "HND-01"
+    assert resume_request.thread_id == thread
+    assert token is None
+    assert capability
+    with pytest.raises(service.HTTPException, match="already being resumed"):
+        service.resume_claim(service.ClaimResumeRequest(claim_id=CLAIM))
+    service._resuming_claims.discard(CLAIM)
+    with pytest.raises(service.HTTPException, match="no saved handler answer"):
+        service.resume_claim(service.ClaimResumeRequest(claim_id="CLM-1001"))
+    api.release_claim_capability(CLAIM, capability)
+    service.resume(resume_request)
+    with pytest.raises(service.HTTPException, match="not paused"):
+        service.resume_claim(service.ClaimResumeRequest(claim_id=CLAIM))

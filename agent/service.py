@@ -1,21 +1,21 @@
 """The standalone durable claim-agent service."""
 
 import logging
-import os
-import time
-from collections.abc import AsyncIterator, Callable
+import uuid
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import asynccontextmanager
-from threading import Event, Lock
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from threading import Event, Lock, Thread
 from typing import Literal
 
-import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from agent.api import BackendApi, BackendError, backend_client
-from agent.dispatcher import MAX_CONCURRENCY, run_dispatch
-from agent.graph import run_durable
+from agent.api import BackendApi, BackendError, WorkLeaseLost, WorkOwner, backend_client
+from agent.claim_lease import maintain_claim_capability, maintain_claim_lease
+from agent.dispatcher import run_dispatch
+from agent.graph import build_graph, run_durable
 from agent.improver import (
     build_improver,
     checkpointer,
@@ -29,25 +29,202 @@ from agent.main import current_model, model_for, screening_model
 
 logger = logging.getLogger(__name__)
 
-BACKEND_WAIT_SECONDS = 90.0
+WORK_HEARTBEAT_SECONDS = 60.0
 
 
-def _wait_for_backend() -> None:
-    """Wait for the backend to accept connections; it may start after the agent."""
-    deadline = time.monotonic() + BACKEND_WAIT_SECONDS
-    while True:
+@dataclass(frozen=True)
+class WorkContext:
+    """Local lease controls for one owned worker."""
+
+    owner: WorkOwner
+    check: Callable[[], None]
+    verify: Callable[[], None]
+
+
+def _heartbeat_work(owner: WorkOwner) -> None:
+    client = backend_client()
+    try:
+        BackendApi(client).heartbeat_work(owner)
+    finally:
+        client.close()
+
+
+def release_work(owner: WorkOwner) -> None:
+    """Release a terminal work lease; completion may already have released it."""
+    client = backend_client()
+    try:
+        try:
+            BackendApi(client).release_work(owner)
+        except BackendError as error:
+            if error.status_code != 409:  # noqa: PLR2004
+                raise
+    finally:
+        client.close()
+
+
+def fail_work(owner: WorkOwner, reason: str) -> None:
+    """Stop only a failed worker still owned by this lease."""
+    client = backend_client()
+    try:
+        BackendApi(client).fail_work(owner, reason)
+    finally:
+        client.close()
+
+
+@contextmanager
+def maintain_work(
+    owner: WorkOwner,
+) -> Iterator[tuple[Callable[[], None], Callable[[], None]]]:
+    """Renew owned work until its worker ends, and stop on an uncertain renewal."""
+    stopped, lost = Event(), Event()
+
+    def check() -> None:
+        if lost.is_set():
+            raise WorkLeaseLost("The global work lease could not be renewed")
+
+    def verify() -> None:
+        check()
+        try:
+            _heartbeat_work(owner)
+        except Exception as error:
+            lost.set()
+            raise WorkLeaseLost("The global work lease could not be renewed") from error
+
+    def heartbeat() -> None:
+        while not stopped.wait(WORK_HEARTBEAT_SECONDS):
+            try:
+                verify()
+            except WorkLeaseLost:
+                logger.warning("Lost global %s work lease", owner.kind)
+                return
+
+    thread = Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield check, verify
+    finally:
+        stopped.set()
+        thread.join()
+        try:
+            release_work(owner)
+        except Exception:
+            logger.exception("Could not release global %s work", owner.kind)
+
+
+def prepare_owned_run(run_id: str, lease_token: str) -> WorkOwner:
+    """Identify a backend-created run and verify the submitted ownership."""
+    client = backend_client()
+    try:
+        api = BackendApi(client)
+        try:
+            record = api.get_queue_run(run_id)
+            kind: Literal["dispatch", "evaluation"] = "dispatch"
+        except BackendError as error:
+            if error.status_code != 404:  # noqa: PLR2004
+                raise
+            record = api.get_evaluation(run_id)
+            kind = "evaluation"
+        if record["status"] != "running":
+            raise HTTPException(409, "The run is not running")
+        owner = WorkOwner(kind, run_id, lease_token)
+        api.heartbeat_work(owner)
+        return owner
+    finally:
+        client.close()
+
+
+def prepare_owned_round(
+    round_id: str, lease_token: str, proposal_id: str | None = None
+) -> WorkOwner:
+    """Verify an open backend-created round and any recorded proposal review."""
+    client = backend_client()
+    try:
+        api = ImproverApi(client)
+        record = api.get_round(round_id)
+        if record["status"] not in {"running", "evaluating"}:
+            raise HTTPException(409, "The round is not working")
+        owner = WorkOwner("round", round_id, lease_token)
+        BackendApi(client).heartbeat_work(owner)
+        if proposal_id is not None:
+            proposal = next(
+                (p for p in api.proposals(round_id) if p["proposal_id"] == proposal_id),
+                None,
+            )
+            if proposal is None or proposal["status"] not in {"approved", "rejected"}:
+                raise HTTPException(409, "The proposal has no saved review")
+        return owner
+    finally:
+        client.close()
+
+
+def _execute_owned_run(owner: WorkOwner) -> None:
+    with maintain_work(owner) as (check, verify):
+        verify()
+        if owner.kind == "evaluation":
+            execute_evaluation(
+                owner.work_id,
+                lambda: _evaluation_should_stop(owner.work_id),
+                owner,
+                check,
+                verify,
+            )
+            return
         client = backend_client()
         try:
-            client.get("/api/runs/current")
-            return
-        except httpx.ConnectError:
-            if time.monotonic() >= deadline:
-                return
-        except httpx.HTTPError:
-            return
+            api = BackendApi(client, owner=owner, check_work=check, verify_work=verify)
+            run = api.get_queue_run(owner.work_id)
+            run_dispatch(api, owner.work_id, int(run["concurrency"]))
         finally:
             client.close()
-        time.sleep(1)
+
+
+def work_owned_run(owner: WorkOwner) -> None:
+    """Run one backend-created dispatch or evaluation under its lease."""
+    try:
+        _execute_owned_run(owner)
+    except WorkLeaseLost:
+        raise
+    except Exception:
+        reason = f"The agent could not finish the {owner.kind}"
+        try:
+            if owner.kind == "evaluation":
+                client = backend_client()
+                try:
+                    BackendApi(client, owner=owner).stop_evaluation(
+                        owner.work_id, reason
+                    )
+                finally:
+                    client.close()
+            else:
+                fail_work(owner, reason)
+        except Exception:
+            logger.exception("Could not stop the failed %s", owner.kind)
+            if owner.kind == "evaluation":
+                try:
+                    fail_work(owner, reason)
+                except Exception:
+                    logger.exception("Could not fail the evaluation work")
+        raise
+
+
+def work_owned_round(owner: WorkOwner, proposal_id: str | None = None) -> None:
+    """Run or carry on a backend-created improvement round under its lease."""
+    try:
+        with maintain_work(owner) as (check, verify):
+            verify()
+            _work_round(
+                owner.work_id,
+                context=WorkContext(owner, check, verify),
+                proposal_id=proposal_id,
+            )
+    except WorkLeaseLost:
+        raise
+    except Exception:
+        try:
+            fail_work(owner, "The agent could not finish the round")
+        except Exception:
+            logger.exception("Could not stop the failed round")
+        raise
 
 
 class ResumeRequest(BaseModel):
@@ -60,190 +237,233 @@ class ResumeRequest(BaseModel):
     rejection_note: str = ""
 
 
+class ClaimResumeRequest(BaseModel):
+    """A claim whose saved handler answer should resume its graph."""
+
+    claim_id: str = Field(min_length=1)
+
+
 class RunRequest(BaseModel):
     """A request to start one durable claim thread."""
 
     claim_id: str = Field(min_length=1)
     thread_id: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
-class DispatchRequest(BaseModel):
-    """A bounded dispatch request."""
-
-    concurrency: int = Field(default=3, ge=1, le=MAX_CONCURRENCY)
-
-
-class ResumeDispatchRequest(BaseModel):
-    """The concurrency used to resume a saved queue run."""
-
-    concurrency: int = Field(ge=1, le=MAX_CONCURRENCY)
-
-
-class EvaluationRequest(BaseModel):
-    """A bounded isolated evaluation request."""
-
-    set_label: Literal["evaluation", "held_out"]
-    tiny: bool
-    concurrency: int = Field(default=3, ge=1, le=MAX_CONCURRENCY)
-
-
-class ImprovementStartRequest(BaseModel):
-    """A round for the improver to work on."""
-
-    round_id: str = Field(min_length=1)
-
-
-class ImprovementDecisionRequest(BaseModel):
-    """A handler's decision on a proposal, to relay and resume with."""
-
-    handler_id: str = Field(min_length=1)
-    approved: bool
-    reason: str
-
-
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Require the shared PostgreSQL store, then resume any open improvement round."""
-    if not os.getenv("UNDERCOVER_API_KEY"):
-        raise RuntimeError(
-            "UNDERCOVER_API_KEY is required for the durable agent service."
-        )
-    if not os.getenv("DATABASE_URL") and os.getenv("DURABLE_CHECKPOINTER") != "memory":
-        raise RuntimeError("DATABASE_URL is required for the durable agent service.")
-    if os.getenv("DURABLE_CHECKPOINTER") != "memory":
-        _improver_pool.submit(_recover_rounds)
-        _dispatch_pool.submit(_recover_dispatches)
-    yield
-
-
-app = FastAPI(title="UnderCover Agent", lifespan=lifespan)
-_dispatch_pool = ThreadPoolExecutor(max_workers=1)
-_dispatch_lock = Lock()
-_improver_pool = ThreadPoolExecutor(max_workers=2)
+_resume_pool = ThreadPoolExecutor(max_workers=4)
+_resume_lock = Lock()
+_resuming_claims: set[str] = set()
 _improver_saver: dict[str, object] = {}
 
 
-@app.get("/health", operation_id="agent_health")
 def health() -> dict[str, str]:
     """Check that the agent service is running."""
     return {"status": "ok"}
 
 
-def _run(request: RunRequest | ResumeRequest, answer: dict[str, object] | None) -> str:
+def _run(  # noqa: C901
+    request: RunRequest | ResumeRequest,
+    answer: dict[str, object] | None,
+    lease_token: str | None = None,
+    claim_capability: str | None = None,
+) -> str:
     client = backend_client()
     try:
         api = BackendApi(client)
+        if isinstance(request, RunRequest):
+            api = api.for_claim(request.claim_id, request.claim_lease_token)
+            claim_capability = request.claim_lease_token
+        elif claim_capability:
+            api = api.for_claim(request.claim_id, claim_capability)
         thread_id = request.thread_id
         if answer is None:
             claim = api.get_claim(request.claim_id)
             if claim["status"] == "waiting":
                 started = api.start_claim(request.claim_id)
                 thread_id = str(started["thread_id"])
-        return run_durable(
-            api,
-            request.claim_id,
-            thread_id,
-            current_model(),
-            answer,
-            screening_llm=screening_model(),
-        )
+        with ExitStack() as stack:
+            events: list[Event] = []
+            if claim_capability:
+                events.append(
+                    stack.enter_context(
+                        maintain_claim_capability(
+                            api, request.claim_id, claim_capability
+                        )
+                    )
+                )
+            if lease_token:
+                events.append(
+                    stack.enter_context(
+                        maintain_claim_lease(api, request.claim_id, lease_token)
+                    )
+                )
+
+            def control() -> None:
+                if any(lost.is_set() for lost in events):
+                    raise RuntimeError("The claim lease could not be renewed")
+
+            return run_durable(
+                api,
+                request.claim_id,
+                thread_id,
+                current_model(),
+                answer,
+                control=control if events else None,
+                screening_llm=screening_model(),
+            )
     finally:
+        if claim_capability:
+            try:
+                BackendApi(client).release_claim_capability(
+                    request.claim_id, claim_capability
+                )
+            except Exception:
+                logger.warning(
+                    "Could not release claim capability for %s", request.claim_id
+                )
         client.close()
 
 
-@app.post("/run", operation_id="run_durable_claim")
 def run(request: RunRequest) -> dict[str, str]:
     """Start or resume one claim's durable graph."""
     return {"result": _run(request, None)}
 
 
-@app.post("/resume", operation_id="resume_durable_claim")
 def resume(request: ResumeRequest) -> dict[str, str]:
     """Resume one claim after a saved handler answer."""
+    token = None
+    capability = None
+    if request.status == "rejected":
+        saved = _saved_claim_resume(request.claim_id)
+        if saved != request:
+            raise HTTPException(
+                409, "The handler answer does not match the saved claim"
+            )
+        token = uuid.uuid4().hex
+        client = backend_client()
+        try:
+            claim = BackendApi(client).take_sent_back_claim(request.claim_id, token)
+            capability = str(claim["claim_lease_token"])
+        except BackendError as error:
+            raise HTTPException(error.status_code, error.detail) from error
+        finally:
+            client.close()
+    else:
+        client = backend_client()
+        try:
+            claim = BackendApi(client).take_signed_off_claim(request.claim_id)
+            capability = str(claim["claim_lease_token"])
+        finally:
+            client.close()
     answer: dict[str, object] = {
         "status": request.status,
         "handler": request.handler_id,
         "rejection_note": request.rejection_note,
     }
-    return {"result": _run(request, answer)}
+    return {"result": _run(request, answer, token, capability)}
 
 
-@app.post("/dispatch", operation_id="dispatch_claims")
-def dispatch(request: DispatchRequest) -> dict[str, str]:
-    """Start one bounded background dispatch."""
-    if not _dispatch_lock.acquire(blocking=False):
-        raise HTTPException(409, "A dispatch or evaluation is already running")
+def resume_claim(request: ClaimResumeRequest) -> dict[str, str]:
+    """Accept a paused claim and resume it with its recorded handler answer."""
+    with _resume_lock:
+        if request.claim_id in _resuming_claims:
+            raise HTTPException(409, "The claim is already being resumed")
+        _resuming_claims.add(request.claim_id)
+    try:
+        resume_request = _saved_claim_resume(request.claim_id)
+        token = None
+        capability = None
+        if resume_request.status == "rejected":
+            token = uuid.uuid4().hex
+            client = backend_client()
+            try:
+                claim = BackendApi(client).take_sent_back_claim(request.claim_id, token)
+                capability = str(claim["claim_lease_token"])
+            except BackendError as error:
+                raise HTTPException(error.status_code, error.detail) from error
+            finally:
+                client.close()
+        else:
+            client = backend_client()
+            try:
+                claim = BackendApi(client).take_signed_off_claim(request.claim_id)
+                capability = str(claim["claim_lease_token"])
+            finally:
+                client.close()
+        _resume_pool.submit(_resume_saved_claim, resume_request, token, capability)
+    except Exception:
+        with _resume_lock:
+            _resuming_claims.discard(request.claim_id)
+        raise
+    return {"status": "accepted"}
+
+
+def _saved_claim_resume(claim_id: str) -> ResumeRequest:
     client = backend_client()
     try:
         api = BackendApi(client)
-        current = api.get_current_queue_run()
-        if current and current["status"] == "paused":
-            raise HTTPException(
-                409,
-                "A queue run is paused; resume or cancel it before starting a dispatch",
-            )
-        if current and current["status"] == "running":
-            run_id = str(current["run_id"])
-        else:
-            run_id = ""
-        available = api.list_available_claims()
-        if not available and not run_id:
-            _dispatch_lock.release()
-            return {"status": "empty"}
-        if not run_id:
-            run = api.start_queue_run(min(len(available), MAX_CONCURRENCY))
-            run_id = str(run["run_id"])
-    except Exception:
-        _dispatch_lock.release()
-        raise
+        claim = api.get_claim(claim_id)
+        thread = claim.get("thread_id")
+        status = claim.get("sign_off_status")
+        handler = claim.get("signed_off_by")
+        if not thread or status not in {"approved", "rejected"} or not handler:
+            raise HTTPException(409, "The claim has no saved handler answer")
+        graph = build_graph(
+            api,
+            current_model(),
+            thread_id=str(thread),
+            claim_id=claim_id,
+            screening_llm=screening_model(),
+        )
+        snapshot = graph.get_state({"configurable": {"thread_id": str(thread)}})
+        if not snapshot.interrupts:
+            raise HTTPException(409, "The claim is not paused for sign-off")
+        return ResumeRequest(
+            claim_id=claim_id,
+            thread_id=str(thread),
+            status=status,
+            handler_id=str(handler),
+            rejection_note=str(claim.get("sign_off_note") or ""),
+        )
     finally:
         client.close()
 
-    def execute() -> None:
-        worker_client = backend_client()
-        try:
-            run_dispatch(BackendApi(worker_client), run_id, request.concurrency)
-        finally:
-            worker_client.close()
-            _dispatch_lock.release()
 
-    _dispatch_pool.submit(execute)
-    return {"status": "started", "run_id": run_id}
-
-
-@app.post("/dispatch/{run_id}/resume", operation_id="resume_dispatch")
-def resume_dispatch(run_id: str, request: ResumeDispatchRequest) -> dict[str, str]:
-    """Resume one paused queue run in the background."""
-    if not _dispatch_lock.acquire(blocking=False):
-        raise HTTPException(409, "A dispatch or evaluation is already running")
-    client = backend_client()
+def _resume_saved_claim(
+    request: ResumeRequest, token: str | None = None, capability: str | None = None
+) -> None:
     try:
-        run = BackendApi(client).get_queue_run(run_id)
-        if run["status"] != "running":
-            raise HTTPException(409, f"Queue run is {run['status']}, not running")
+        _run(
+            request,
+            {
+                "status": request.status,
+                "handler": request.handler_id,
+                "rejection_note": request.rejection_note,
+            },
+            token,
+            capability,
+        )
     except Exception:
-        _dispatch_lock.release()
-        raise
+        logger.exception("Could not resume claim %s", request.claim_id)
     finally:
-        client.close()
-
-    def execute() -> None:
-        worker_client = backend_client()
-        try:
-            run_dispatch(BackendApi(worker_client), run_id, request.concurrency)
-        finally:
-            worker_client.close()
-            _dispatch_lock.release()
-
-    _dispatch_pool.submit(execute)
-    return {"status": "started", "run_id": run_id}
+        with _resume_lock:
+            _resuming_claims.discard(request.claim_id)
 
 
-def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> bool:
+def execute_evaluation(  # noqa: C901, PLR0915
+    evaluation_id: str,
+    should_stop: Callable[[], bool],
+    owner: WorkOwner | None = None,
+    check_work: Callable[[], None] | None = None,
+    verify_work: Callable[[], None] | None = None,
+) -> bool:
     """Decide every claim of an evaluation; return False if it was stopped early."""
     control_client = backend_client()
     try:
-        control_api = BackendApi(control_client)
+        control_api = BackendApi(
+            control_client, owner=owner, check_work=check_work, verify_work=verify_work
+        )
         evaluation_record = control_api.get_evaluation(evaluation_id)
         version = int(evaluation_record["configuration_version"])
         llm = model_for(control_api.get_run_configuration(version))
@@ -256,20 +476,34 @@ def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> b
             stopped.set()
             return
         worker_client = backend_client()
+        worker_api = BackendApi(worker_client, version, owner, check_work, verify_work)
+        copy_id = str(claim["copy_claim_id"])
         try:
-            worker_api = BackendApi(worker_client, version)
-            copy_id = str(claim["copy_claim_id"])
             try:
                 started = worker_api.start_claim(copy_id)
-                thread_id = str(started["thread_id"])
-                run_durable(
-                    worker_api,
-                    copy_id,
-                    thread_id,
-                    llm,
-                    evaluation_id=evaluation_id,
-                    round_id=evaluation_record.get("round_id"),
+                worker_api = worker_api.for_claim(
+                    copy_id, str(started["claim_lease_token"])
                 )
+                thread_id = str(started["thread_id"])
+                with maintain_claim_capability(
+                    worker_api, copy_id, worker_api.claim_token(copy_id)
+                ) as lost:
+
+                    def control() -> None:
+                        if lost.is_set():
+                            raise WorkLeaseLost("The claim capability was lost")
+                        if check_work is not None:
+                            check_work()
+
+                    run_durable(
+                        worker_api,
+                        copy_id,
+                        thread_id,
+                        llm,
+                        evaluation_id=evaluation_id,
+                        round_id=evaluation_record.get("round_id"),
+                        control=control,
+                    )
                 current = worker_api.get_claim(copy_id)
                 result = {
                     "decision": current.get("decision"),
@@ -280,6 +514,8 @@ def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> b
                     "duration_seconds": 0,
                 }
             except Exception as error:
+                if check_work is not None:
+                    check_work()
                 result = {
                     "decision": None,
                     "payout": None,
@@ -290,6 +526,13 @@ def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> b
                 }
             worker_api.record_evaluation_result(evaluation_id, copy_id, result)
         finally:
+            if worker_api.claim_id == copy_id and worker_api.claim_lease_token:
+                try:
+                    BackendApi(worker_client).release_claim_capability(
+                        copy_id, worker_api.claim_lease_token
+                    )
+                except Exception:
+                    logger.warning("Could not release claim capability for %s", copy_id)
             worker_client.close()
 
     with ThreadPoolExecutor(
@@ -303,47 +546,23 @@ def execute_evaluation(evaluation_id: str, should_stop: Callable[[], bool]) -> b
             future.result()
     finish_client = backend_client()
     try:
-        finish_api = BackendApi(finish_client)
+        finish_api = BackendApi(
+            finish_client, owner=owner, check_work=check_work, verify_work=verify_work
+        )
         if stopped.is_set():
-            finish_api.stop_evaluation(
-                evaluation_id, "Stopped at the spending limit or when the round closed"
-            )
+            if (
+                owner is None
+                or finish_api.get_evaluation(evaluation_id)["status"] == "running"
+            ):
+                finish_api.stop_evaluation(
+                    evaluation_id,
+                    "Stopped at the spending limit or when the round closed",
+                )
             return False
         finish_api.complete_evaluation(evaluation_id)
         return True
     finally:
         finish_client.close()
-
-
-@app.post("/evaluation", operation_id="evaluate_claims")
-def evaluation(request: EvaluationRequest) -> dict[str, str]:
-    """Start an isolated evaluation in the background."""
-    if not _dispatch_lock.acquire(blocking=False):
-        raise HTTPException(409, "A dispatch or evaluation is already running")
-    client = backend_client()
-    try:
-        api = BackendApi(client)
-        record = api.create_evaluation(
-            request.set_label, request.concurrency, request.tiny
-        )
-        evaluation_id = str(record["evaluation_id"])
-        api.start_evaluation(evaluation_id)
-    except Exception:
-        _dispatch_lock.release()
-        raise
-    finally:
-        client.close()
-
-    def execute() -> None:
-        try:
-            execute_evaluation(
-                evaluation_id, lambda: _evaluation_should_stop(evaluation_id)
-            )
-        finally:
-            _dispatch_lock.release()
-
-    _dispatch_pool.submit(execute)
-    return {"status": "started", "evaluation_id": evaluation_id}
 
 
 def _evaluation_should_stop(evaluation_id: str) -> bool:
@@ -352,26 +571,6 @@ def _evaluation_should_stop(evaluation_id: str) -> bool:
     try:
         record = BackendApi(client).get_evaluation(evaluation_id)
         return record["status"] != "running"
-    finally:
-        client.close()
-
-
-def _recover_dispatches() -> None:
-    """After a restart, pause any dispatch and stop any evaluation left running."""
-    _wait_for_backend()
-    client = backend_client()
-    try:
-        api = BackendApi(client)
-        current = api.get_current_queue_run()
-        if current and current["status"] == "running":
-            api.pause_queue_run(str(current["run_id"]))
-        for evaluation in api.list_evaluations():
-            if evaluation["status"] in {"planned", "running"}:
-                api.stop_evaluation(
-                    str(evaluation["evaluation_id"]), "Interrupted by a restart"
-                )
-    except Exception:
-        logger.exception("Could not recover interrupted dispatches")
     finally:
         client.close()
 
@@ -418,35 +617,106 @@ def describe_failure(error: Exception) -> str:
     return detail
 
 
-def _work_round(round_id: str, resume: object | None = None) -> None:
+_WAITING = object()
+
+
+def _round_payload(  # noqa: PLR0913, PLR0917
+    api: ImproverApi,
+    graph: object,
+    round_id: str,
+    round_record: dict,
+    resume: object | None,
+    context: WorkContext | None,
+    proposal_id: str | None,
+) -> object | None:
+    config = {"configurable": {"thread_id": thread_id(round_id)}}
+    state = graph.get_state(config)  # type: ignore[attr-defined]
+    if proposal_id is not None:
+        if not state.interrupts:
+            raise RuntimeError("The improver is not waiting for a proposal review")
+        request = state.interrupts[0].value["action_requests"][0]
+        kind = {"propose_change": "configuration", "propose_recipe": "recipe"}[
+            request["name"]
+        ]
+        proposal = next(
+            (p for p in api.proposals(round_id) if p["proposal_id"] == proposal_id),
+            None,
+        )
+        if proposal is None or proposal["kind"] != kind:
+            raise RuntimeError("The review does not match the waiting proposal")
+        proposal = api.activate_review(proposal_id)
+        return decision_payload(
+            proposal["status"] == "approved", proposal.get("handler_reason") or ""
+        )
+    if resume is not None:
+        return resume
+    if not state.values:
+        return start_payload(round_record)
+    if state.interrupts:
+        if context is not None:
+            raise RuntimeError("A proposal review must be activated first")
+        answer = _saved_decision(api, round_id, state.interrupts[0].value)
+        return answer if answer is not None else _WAITING
+    return None
+
+
+def _work_round(
+    round_id: str,
+    resume: object | None = None,
+    *,
+    context: WorkContext | None = None,
+    proposal_id: str | None = None,
+) -> None:
     """Run or resume the improver for one round until it waits or finishes."""
     client = backend_client()
     try:
-        api = ImproverApi(client)
+        api = (
+            ImproverApi(
+                client,
+                owner=context.owner,
+                check_work=context.check,
+                verify_work=context.verify,
+            )
+            if context
+            else ImproverApi(client)
+        )
         round_record = api.get_round(round_id)
         recipe = api.get_recipe(int(round_record["recipe_version"]))["recipe"]
 
         def evaluate(evaluation_id: str) -> bool:
-            return execute_evaluation(evaluation_id, lambda: _should_stop(round_id))
+            return execute_evaluation(
+                evaluation_id,
+                lambda: _should_stop(round_id),
+                context.owner if context else None,
+                context.check if context else None,
+                context.verify if context else None,
+            )
 
         graph = build_improver(api, str(recipe), round_id, evaluate, saver=_saver())
-        config = {"configurable": {"thread_id": thread_id(round_id)}}
-        payload = resume
-        if payload is None:
-            state = graph.get_state(config)
-            if not state.values:
-                payload = start_payload(round_record)
-            elif state.interrupts:
-                payload = _saved_decision(api, round_id, state.interrupts[0].value)
-                if payload is None:
-                    return
+        payload = _round_payload(
+            api, graph, round_id, round_record, resume, context, proposal_id
+        )
+        if payload is _WAITING:
+            return
         if drive(graph, api, round_id, payload) == "done":
             api.finish(round_id)
+    except WorkLeaseLost:
+        logger.warning("Stopped improvement round after losing its work lease")
     except Exception as error:
         logger.exception("Improvement round %s failed", round_id)
         failure_client = backend_client()
         try:
-            ImproverApi(failure_client).fail(round_id, describe_failure(error))
+            failure_api = (
+                ImproverApi(
+                    failure_client,
+                    owner=context.owner,
+                    check_work=context.check,
+                    verify_work=context.verify,
+                )
+                if context
+                else ImproverApi(failure_client)
+            )
+            failure_api.fail(round_id, describe_failure(error))
         except Exception:
             logger.exception("Could not persist failure for round %s", round_id)
         finally:
@@ -455,63 +725,7 @@ def _work_round(round_id: str, resume: object | None = None) -> None:
         client.close()
 
 
-def _recover_rounds() -> None:
-    """After a restart, carry every open round on from its checkpoint."""
-    _wait_for_backend()
-    client = backend_client()
-    try:
-        api = ImproverApi(client)
-        open_rounds = api.open_rounds()
-        for round_record in open_rounds:
-            round_id = str(round_record["round_id"])
-            for evaluation in api.round_evaluations(round_id):
-                if evaluation["status"] in {"planned", "running"}:
-                    api.stop_evaluation(
-                        evaluation["evaluation_id"], "Interrupted by a restart"
-                    )
-            _work_round(round_id)
-    except Exception:
-        logger.exception("Could not recover open improvement rounds")
-    finally:
-        client.close()
-
-
-@app.post("/improvement/start", operation_id="start_improvement")
-def start_improvement(request: ImprovementStartRequest) -> dict[str, str]:
-    """Start the improver on a round in the background."""
-    _improver_pool.submit(_work_round, request.round_id)
-    return {"status": "started", "round_id": request.round_id}
-
-
-@app.post("/improvement/proposals/{proposal_id}/decision", operation_id="decide")
-def decide_improvement(
-    proposal_id: str, request: ImprovementDecisionRequest
-) -> dict[str, str]:
-    """Record a handler's decision, then resume the improver with it."""
-    client = backend_client()
-    try:
-        api = ImproverApi(client)
-        try:
-            proposal = api.record_decision(
-                proposal_id, request.handler_id, request.approved, request.reason
-            )
-        except BackendError as error:
-            raise HTTPException(error.status_code, error.detail) from error
-    finally:
-        client.close()
-    _improver_pool.submit(
-        _work_round,
-        str(proposal["round_id"]),
-        decision_payload(request.approved, request.reason),
-    )
-    return {"status": "resumed", "proposal_id": proposal_id}
-
-
 if __name__ == "__main__":
-    import uvicorn
+    from agent.__main__ import serve_local
 
-    uvicorn.run(
-        "agent.service:app",
-        host="127.0.0.1",
-        port=int(os.getenv("AGENT_PORT", "8002")),
-    )
+    serve_local()

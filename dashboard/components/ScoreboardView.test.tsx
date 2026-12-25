@@ -98,6 +98,23 @@ const runningEvaluation = {
   configuration_version: 1,
 };
 
+it("shows the reason an evaluation stopped", async () => {
+  stubFetch({
+    "GET /api/evaluations": [
+      {
+        ...runningEvaluation,
+        status: "stopped",
+        summary: "The agent stopped sending heartbeats.",
+      },
+    ],
+  });
+  render(<ScoreboardView />);
+
+  expect(
+    await screen.findByText("The agent stopped sending heartbeats."),
+  ).toBeDefined();
+});
+
 it("stops a running evaluation after confirmation", async () => {
   const fetchMock = stubFetch({
     "GET /api/evaluations": [runningEvaluation],

@@ -39,7 +39,15 @@ def test_an_over_limit_claim_waits_then_pays_once_approved(
         "UPDATE claims SET amount_claimed = ? WHERE claim_id = ?", (1500, CLAIM)
     )
 
-    result = standin.run(standin.RunRequest(claim_id=CLAIM, thread_id=thread_id))
+    started = durable_client.post(f"/api/claims/{CLAIM}/start-direct")
+    assert started.status_code == 200
+    result = standin.run(
+        standin.RunRequest(
+            claim_id=CLAIM,
+            thread_id=thread_id,
+            claim_lease_token=started.json()["claim_lease_token"],
+        )
+    )
     assert result == {"result": "Waiting for handler sign-off."}
     assert durable_client.get(f"/api/claims/{CLAIM}").json()["status"] == (
         "waiting_for_sign_off"
@@ -77,7 +85,15 @@ def test_a_rejected_sign_off_goes_back_to_waiting_rather_than_paying(
         "UPDATE claims SET amount_claimed = ? WHERE claim_id = ?", (1500, CLAIM)
     )
 
-    standin.run(standin.RunRequest(claim_id=CLAIM, thread_id=thread_id))
+    started = durable_client.post(f"/api/claims/{CLAIM}/start-direct")
+    assert started.status_code == 200
+    standin.run(
+        standin.RunRequest(
+            claim_id=CLAIM,
+            thread_id=thread_id,
+            claim_lease_token=started.json()["claim_lease_token"],
+        )
+    )
     rejected = durable_client.post(
         f"/api/claims/{CLAIM}/reject-sign-off",
         json={"handler_id": HANDLER, "note": "Please check the policy limit."},

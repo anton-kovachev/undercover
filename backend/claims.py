@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import uuid
 from datetime import UTC, datetime
 
 from backend.database import Database, Record
@@ -269,13 +270,14 @@ class ClaimRepository:
         """Return live claims that can be returned to their initial state."""
         rows = self._db.fetch_all(
             "SELECT claims.claim_id FROM claims "
-            "WHERE claims.status IN (?, ?, ?, ?) "
+            "WHERE claims.status IN (?, ?, ?, ?, ?) "
             "AND NOT EXISTS (SELECT 1 FROM evaluation_claims "
             "WHERE evaluation_claims.copy_claim_id = claims.claim_id) "
             "ORDER BY claims.claim_id",
             (
                 ClaimStatus.IN_PROGRESS,
                 ClaimStatus.WAITING_FOR_SIGN_OFF,
+                ClaimStatus.SENT_BACK,
                 ClaimStatus.DECIDED,
                 ClaimStatus.ERROR,
             ),
@@ -289,6 +291,9 @@ class ClaimRepository:
         placeholders = ", ".join("?" for _ in claim_ids)
         params = tuple(claim_ids)
         for table in (
+            "claim_decision_reviews",
+            "claim_resume_leases",
+            "claim_review_locks",
             "events",
             "payments",
             "claim_harness",
@@ -337,7 +342,9 @@ class ClaimRepository:
         self._db.execute(
             "UPDATE claims SET decision = ?, payout = ?, reason = ?, "
             "policy_section = ?, decided_at = ?, status = ?, decided_by = ?, "
-            "manual_version = ?, calculation = ? WHERE claim_id = ?",
+            "manual_version = ?, calculation = ?, signed_off_by = NULL, "
+            "signed_off_at = NULL, sign_off_status = NULL, sign_off_note = NULL, "
+            "sign_off_requested_at = NULL, dispatch_status = NULL WHERE claim_id = ?",
             (
                 request.decision,
                 request.payout,
@@ -396,6 +403,42 @@ class ClaimRepository:
             "sign_off_status = 'approved', sign_off_note = NULL, "
             "dispatch_status = 'pending' WHERE claim_id = ?",
             (handler_id, now(), claim_id),
+        )
+
+    def lock_for_sign_off(self, claim_id: str) -> bool:
+        """Lock a waiting claim until its sign-off transaction ends."""
+        return (
+            self._db.fetch_one(
+                "UPDATE claims SET status = status WHERE claim_id = ? AND status = ? "
+                "RETURNING claim_id",
+                (claim_id, ClaimStatus.WAITING_FOR_SIGN_OFF),
+            )
+            is not None
+        )
+
+    def save_review(
+        self, claim: Claim, handler_id: str, handler_name: str, note: str
+    ) -> None:
+        """Preserve the decision a handler sent back."""
+        self._db.execute(
+            "INSERT INTO claim_decision_reviews "
+            "(review_id, claim_id, decision, payout, reason, policy_section, "
+            "decided_by, decided_at, handler_id, handler_name, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                claim.claim_id,
+                claim.decision,
+                claim.payout,
+                claim.reason,
+                claim.policy_section,
+                claim.decided_by,
+                claim.decided_at,
+                handler_id,
+                handler_name,
+                note,
+                datetime.now(UTC).isoformat(),
+            ),
         )
 
     def save_sign_off_rejection(
@@ -460,6 +503,14 @@ class ClaimRepository:
         ]
         values["events"] = self._events.for_claim(values["claim_id"])
         values["sources"] = self._sources.for_claim(values["claim_id"])
+        values["decision_history"] = [
+            dict(review)
+            for review in self._db.fetch_all(
+                "SELECT * FROM claim_decision_reviews WHERE claim_id = ? "
+                "ORDER BY created_at, review_id",
+                (values["claim_id"],),
+            )
+        ]
         values["evaluation_copy"] = (
             self._db.fetch_one(
                 "SELECT 1 FROM evaluation_claims WHERE copy_claim_id = ?",

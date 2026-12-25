@@ -1,7 +1,7 @@
 import hashlib
 import io
 import json
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from botocore.exceptions import ClientError
@@ -92,6 +92,14 @@ class ItemVectors(Vectors):
         return {"vectors": matches[: request["topK"]]}
 
 
+class ItemAuthority:
+    def __init__(self) -> None:
+        self.tasks: dict[str, dict[str, Any]] = {}
+
+    def current_item_memory_task(self, claim_id: str) -> dict[str, Any] | None:
+        return self.tasks.get(claim_id)
+
+
 class RecordedEmbeddings(Embeddings):
     def __init__(self) -> None:
         self.inputs: list[str] = []
@@ -111,11 +119,34 @@ def item_stores() -> tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings]:
     config = ItemMemoryConfig(
         MemoryConfig("objects", "vectors", "summary", "ep", 2), "items"
     )
-    return ItemMemory(config, objects, vectors, runtime), objects, vectors, runtime
+    return (
+        ItemMemory(config, objects, vectors, runtime, cast("Any", ItemAuthority())),
+        objects,
+        vectors,
+        runtime,
+    )
 
 
 def item(description: str = "Camera", amount: float = 99.5) -> ClaimedItem:
     return ClaimedItem(description=description, category="electronics", amount=amount)
+
+
+def save_current(
+    memory: ItemMemory,
+    customer_id: str,
+    claim_id: str,
+    items: list[ClaimedItem],
+    revision: int,
+) -> None:
+    memory.save(customer_id, claim_id, items, revision=revision)
+    authority = cast("ItemAuthority", memory.api)
+    authority.tasks[claim_id] = {
+        "customer_id": customer_id,
+        "claim_id": claim_id,
+        "revision": revision,
+        "items": [record.model_dump(mode="json") for record in items],
+        "status": "done",
+    }
 
 
 def test_item_config_is_opt_in_and_requires_distinct_complete_resources(
@@ -152,8 +183,8 @@ def test_save_keeps_duplicate_occurrences_and_is_idempotent(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, objects, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item(), item()])
-    memory.save("CUS-1", "CLM-1", [item(), item()])
+    memory.save("CUS-1", "CLM-1", [item(), item()], revision=1)
+    memory.save("CUS-1", "CLM-1", [item(), item()], revision=1)
     assert len(objects.items) == 3
     assert len(vectors.items) == 2
     assert isinstance(vectors, ItemVectors)
@@ -173,15 +204,15 @@ def test_failed_index_does_not_publish_snapshot(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, objects, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item()])
+    memory.save("CUS-1", "CLM-1", [item()], revision=1)
     manifest = "customers/CUS-1/items/CLM-1/manifest.json"
     previous = objects.items[manifest]
     vectors.fail = True
     with pytest.raises(ClientError):
-        memory.save("CUS-1", "CLM-1", [item("Laptop")])
+        memory.save("CUS-1", "CLM-1", [item("Laptop")], revision=2)
     assert objects.items[manifest] == previous
     vectors.fail = False
-    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    memory.save("CUS-1", "CLM-1", [item("Laptop")], revision=2)
     assert objects.items[manifest] != previous
 
 
@@ -189,13 +220,13 @@ def test_replacing_and_removing_items_cleans_the_previous_snapshot(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, objects, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item(), item("Laptop")])
+    save_current(memory, "CUS-1", "CLM-1", [item(), item("Laptop")], revision=1)
     stale = next(iter(vectors.items.values()))["metadata"].copy()
-    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    save_current(memory, "CUS-1", "CLM-1", [item("Laptop")], revision=2)
     assert len(vectors.items) == 1
     assert len(objects.items) == 2
     assert memory.verified(stale, "CUS-1", "CLm-other") is None
-    memory.save("CUS-1", "CLM-1", [])
+    save_current(memory, "CUS-1", "CLM-1", [], revision=3)
     assert len(vectors.items) == 0
     assert len(objects.items) == 1
 
@@ -205,13 +236,13 @@ def test_cleanup_failure_is_retryable(
 ) -> None:
     memory, objects, vectors, _ = item_stores
     assert isinstance(vectors, ItemVectors)
-    memory.save("CUS-1", "CLM-1", [item()])
+    save_current(memory, "CUS-1", "CLM-1", [item()], revision=1)
     vectors.fail_delete = True
     with pytest.raises(ClientError):
-        memory.save("CUS-1", "CLM-1", [item("Laptop")])
+        memory.save("CUS-1", "CLM-1", [item("Laptop")], revision=2)
     assert len(vectors.items) == 2
     vectors.fail_delete = False
-    memory.save("CUS-1", "CLM-1", [item("Laptop")])
+    save_current(memory, "CUS-1", "CLM-1", [item("Laptop")], revision=2)
     assert len(vectors.items) == 1
     assert len(objects.items) == 2
 
@@ -220,7 +251,7 @@ def test_verification_rejects_another_customer_and_modified_objects(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, objects, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item()])
+    save_current(memory, "CUS-1", "CLM-1", [item()], revision=1)
     metadata = next(iter(vectors.items.values()))["metadata"]
     assert memory.verified(metadata, "CUS-1", "CLM-1") is None
     match = memory.verified(metadata, "CUS-1", "CLM-2")
@@ -245,10 +276,12 @@ def test_concurrent_snapshots_cannot_overwrite_the_winner(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, objects, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item()])
-    objects.before_publish = lambda: memory.save("CUS-1", "CLM-1", [item("Winner")])
+    memory.save("CUS-1", "CLM-1", [item()], revision=1)
+    objects.before_publish = lambda: memory.save(
+        "CUS-1", "CLM-1", [item("Winner")], revision=2
+    )
     with pytest.raises(ClientError, match="PreconditionFailed"):
-        memory.save("CUS-1", "CLM-1", [item("Loser")])
+        memory.save("CUS-1", "CLM-1", [item("Loser")], revision=2)
     manifest = json.loads(objects.items["customers/CUS-1/items/CLM-1/manifest.json"])
     key = f"customers/CUS-1/items/CLM-1/{manifest['version']}/0.json"
     assert json.loads(objects.items[key])["description"] == "Winner"
@@ -264,9 +297,9 @@ def test_reordered_items_replace_the_old_snapshot(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, _, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item(), item("Laptop")])
+    memory.save("CUS-1", "CLM-1", [item(), item("Laptop")], revision=1)
     old = [value["metadata"].copy() for value in vectors.items.values()]
-    memory.save("CUS-1", "CLM-1", [item("Laptop"), item()])
+    memory.save("CUS-1", "CLM-1", [item("Laptop"), item()], revision=2)
     assert len(vectors.items) == 2
     assert all(memory.verified(value, "CUS-1", "CLM-2") is None for value in old)
 
@@ -289,9 +322,11 @@ def test_search_filters_by_customer_category_amount_and_excludes_current_claim(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, _, vectors, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item("Camera", 100), item("Laptop", 900)])
-    memory.save("CUS-1", "CLM-2", [item("Current camera", 100)])
-    memory.save("CUS-2", "CLM-3", [item("Other camera", 100)])
+    save_current(
+        memory, "CUS-1", "CLM-1", [item("Camera", 100), item("Laptop", 900)], 1
+    )
+    save_current(memory, "CUS-1", "CLM-2", [item("Current camera", 100)], 1)
+    save_current(memory, "CUS-2", "CLM-3", [item("Other camera", 100)], 1)
     result = memory.search(
         "CUS-1",
         "camera",
@@ -313,11 +348,31 @@ def test_search_filters_by_customer_category_amount_and_excludes_current_claim(
     }
 
 
+def test_search_requires_and_checks_the_current_backend_generation(
+    item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
+) -> None:
+    memory, _, _, _ = item_stores
+    snapshot = [item("Blue camera")]
+    save_current(memory, "CUS-1", "CLM-1", snapshot, revision=1)
+    authority = cast("ItemAuthority", memory.api)
+
+    authority.tasks["CLM-1"]["revision"] = 2
+    assert memory.search("CUS-1", "camera", "CLM-2").matches == []
+
+    authority.tasks["CLM-1"]["revision"] = 1
+    authority.tasks["CLM-1"]["items"] = [item("Changed camera").model_dump(mode="json")]
+    assert memory.search("CUS-1", "camera", "CLM-2").matches == []
+
+    memory.api = None
+    with pytest.raises(RuntimeError, match="publication authority"):
+        memory.search("CUS-1", "camera", "CLM-2")
+
+
 def test_search_embeds_product_name_and_type_queries(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, _, _, runtime = item_stores
-    memory.save("CUS-1", "CLM-1", [item("Canon camera")])
+    save_current(memory, "CUS-1", "CLM-1", [item("Canon camera")], 1)
     memory.search("CUS-1", "Canon", "CLM-2")
     memory.search("CUS-1", "camera", "CLM-2")
     assert isinstance(runtime, RecordedEmbeddings)
@@ -329,7 +384,7 @@ def test_vector_search_never_trusts_another_customers_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     memory, _, vectors, _ = item_stores
-    memory.save("CUS-2", "CLM-2", [item("Private camera")])
+    memory.save("CUS-2", "CLM-2", [item("Private camera")], revision=1)
     forged = list(vectors.items.values())
     monkeypatch.setattr(vectors, "query_vectors", lambda **_kwargs: {"vectors": forged})
     with pytest.raises(ValueError, match="another customer"):
@@ -340,7 +395,7 @@ def test_search_keeps_duplicate_occurrences_and_reports_limits(
     item_stores: tuple[ItemMemory, ConditionalObjects, Vectors, Embeddings],
 ) -> None:
     memory, _, _, _ = item_stores
-    memory.save("CUS-1", "CLM-1", [item(), item()])
+    save_current(memory, "CUS-1", "CLM-1", [item(), item()], 1)
     result = memory.search("CUS-1", "camera", "CLM-2", ItemSearchOptions(limit=1))
     assert len(result.matches) == 1
     assert result.truncated

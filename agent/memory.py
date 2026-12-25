@@ -14,7 +14,8 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from agent.api import BackendApi
+from agent.api import BackendApi, BackendError
+from agent.aws import aws_region
 
 SETTINGS = (
     "UNDERCOVER_MEMORY_BUCKET",
@@ -94,17 +95,24 @@ class CustomerMemory:
     """Save and search one customer's memories, never another's."""
 
     def __init__(
-        self, config: MemoryConfig, s3: Any, vectors: Any, runtime: Any
+        self,
+        config: MemoryConfig,
+        s3: Any,
+        vectors: Any,
+        runtime: Any,
+        api: BackendApi | None = None,
     ) -> None:
         self.config = config
         self.s3 = s3
         self.vectors = vectors
         self.runtime = runtime
+        self.api = api
 
-    def key(self, customer_id: str, claim_id: str) -> str:
-        """The object key of one claim summary."""
+    def key(self, customer_id: str, claim_id: str, task_id: str) -> str:
+        """The immutable object key for one claim generation."""
         return (
-            f"customers/{_identifier(customer_id)}/claim/{_identifier(claim_id)}.json"
+            f"customers/{_identifier(customer_id)}/claim/{_identifier(claim_id)}/"
+            f"{_identifier(task_id)}.json"
         )
 
     def embed(self, text: str) -> list[float]:
@@ -151,23 +159,31 @@ class CustomerMemory:
             raise ValueError(f"Invalid memory object: {key}")
         return record
 
-    def save(self, customer_id: str, claim_id: str, text: str) -> None:
-        """Write the object, then index it. Safe to repeat after a failure."""
+    def save(self, customer_id: str, claim_id: str, text: str, task_id: str) -> None:
+        """Stage an immutable generation before backend publication."""
         if not text.strip():
             raise ValueError("Memory text must not be empty.")
-        key = self.key(customer_id, claim_id)
+        key = self.key(customer_id, claim_id, task_id)
         record = {
             "customer_id": customer_id,
             "claim_id": claim_id,
             "text": text,
             "version": _digest(text),
+            "task_id": task_id,
         }
-        self.s3.put_object(
-            Bucket=self.config.object_bucket,
-            Key=key,
-            Body=json.dumps(record).encode("utf-8"),
-            ContentType="application/json",
-        )
+        try:
+            self.s3.put_object(
+                Bucket=self.config.object_bucket,
+                Key=key,
+                Body=json.dumps(record).encode("utf-8"),
+                ContentType="application/json",
+                IfNoneMatch="*",
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] not in {"PreconditionFailed", "412"}:
+                raise
+            if self._read(key) != record:
+                raise ValueError("A memory generation cannot be changed.") from error
         self.vectors.put_vectors(
             vectorBucketName=self.config.vector_bucket,
             indexName=self.config.index,
@@ -180,16 +196,69 @@ class CustomerMemory:
                         "claim_id": claim_id,
                         "object_key": key,
                         "version": record["version"],
+                        "task_id": task_id,
                     },
                 }
             ],
         )
 
-    def delete(self, customer_id: str, claim_id: str) -> None:
-        """Remove a claim summary; any vector left behind is skipped as stale."""
-        self.s3.delete_object(
-            Bucket=self.config.object_bucket, Key=self.key(customer_id, claim_id)
+    @staticmethod
+    def _legacy_key(customer_id: str, claim_id: str) -> str:
+        return (
+            f"customers/{_identifier(customer_id)}/claim/{_identifier(claim_id)}.json"
         )
+
+    def _head(self, customer_id: str, claim_id: str) -> dict[str, Any] | None:
+        if self.api is None:
+            raise RuntimeError(
+                "Memory search requires the backend publication authority."
+            )
+        task = self.api.current_memory_task(claim_id)
+        if task is None:
+            return None
+        if task.get("customer_id") != customer_id:
+            raise ValueError("Memory task does not match its customer.")
+        return task
+
+    def _verified_record(
+        self,
+        customer_id: str,
+        claim_id: str,
+        task: dict[str, Any],
+        task_id: str | None,
+    ) -> dict[str, Any] | None:
+        key = (
+            self.key(customer_id, claim_id, task_id)
+            if task_id is not None
+            else self._legacy_key(customer_id, claim_id)
+        )
+        record = self._read(key)
+        if record is None:
+            return None
+        text = record.get("text")
+        if (
+            record.get("customer_id") != customer_id
+            or record.get("claim_id") != claim_id
+            or (task_id is not None and record.get("task_id") != task_id)
+            or not isinstance(text, str)
+            or record.get("version") != _digest(text)
+        ):
+            raise ValueError("Memory object does not match its customer or version.")
+        return record if text == summary(task["payload"]) else None
+
+    def read_current(self, customer_id: str, claim_id: str) -> dict[str, Any]:
+        """Read a verified current snapshot, or raise LookupError if none exists."""
+        task = self._head(customer_id, claim_id)
+        if task is not None:
+            task_id = task.get("task_id")
+            if isinstance(task_id, str):
+                record = self._verified_record(customer_id, claim_id, task, task_id)
+                if record is not None:
+                    return record
+            record = self._verified_record(customer_id, claim_id, task, None)
+            if record is not None:
+                return record
+        raise LookupError(f"No current memory exists for claim {claim_id}.")
 
     def _verified(
         self, metadata: dict[str, Any], customer_id: str, exclude_claim: str | None
@@ -201,20 +270,24 @@ class CustomerMemory:
             raise ValueError("Vector search returned invalid memory metadata.")
         if claim_id == exclude_claim:
             return None
-        key = self.key(customer_id, claim_id)
+        task = self._head(customer_id, claim_id)
+        if task is None:
+            return None
+        task_id = metadata.get("task_id")
+        if task_id is None:
+            key = self._legacy_key(customer_id, claim_id)
+        elif isinstance(task_id, str) and task_id == task.get("task_id"):
+            key = self.key(customer_id, claim_id, task_id)
+        else:
+            return None
         if metadata.get("object_key") != key:
             raise ValueError("Vector search returned an invalid object key.")
-        record = self._read(key)
+        record = self._verified_record(customer_id, claim_id, task, task_id)
         if record is None:
             return None
-        text = record.get("text")
-        if (
-            record.get("customer_id") != customer_id
-            or not isinstance(text, str)
-            or record.get("version") != _digest(text)
-        ):
-            raise ValueError("Memory object does not match its customer or version.")
-        return text if record["version"] == metadata.get("version") else None
+        if record["version"] != metadata.get("version"):
+            return None
+        return str(record["text"])
 
     def search(
         self,
@@ -225,6 +298,10 @@ class CustomerMemory:
         limit: int = 5,
     ) -> list[str]:
         """Search one customer's memories, reading each from its object."""
+        if self.api is None:
+            raise RuntimeError(
+                "Memory search requires the backend publication authority."
+            )
         _identifier(customer_id)
         if not query.strip() or not 1 <= limit <= MAX_RESULTS:
             raise ValueError("A query and a limit between 1 and 100 are required.")
@@ -257,19 +334,20 @@ class CustomerMemory:
         return results
 
 
-def memory_from_env() -> CustomerMemory | None:
+def memory_from_env(api: BackendApi | None = None) -> CustomerMemory | None:
     """Build the configured memory with AWS clients, or None when it is off."""
     config = config_from_env()
     if config is None:
         return None
     import boto3  # noqa: PLC0415
 
-    session = boto3.Session(region_name=os.getenv("AWS_REGION", "us-east-1"))
+    session = boto3.Session(region_name=aws_region())
     return CustomerMemory(
         config,
         session.client("s3"),
         session.client("s3vectors"),
         session.client("sagemaker-runtime"),
+        api,
     )
 
 
@@ -286,10 +364,19 @@ def save_pending(
                 str(task["customer_id"]),
                 str(task["claim_id"]),
                 summary(task["payload"]),
+                str(task["task_id"]),
             )
         except Exception as error:  # noqa: BLE001
             warnings.append(f"Memory for {task['claim_id']} was not saved: {error}")
-            api.finish_memory_task(str(task["task_id"]), str(error))
+            try:
+                api.finish_memory_task(str(task["task_id"]), str(error))
+            except BackendError as refusal:
+                if refusal.status_code not in {404, 409}:
+                    raise
         else:
-            api.finish_memory_task(str(task["task_id"]))
+            try:
+                api.finish_memory_task(str(task["task_id"]))
+            except BackendError as refusal:
+                if refusal.status_code not in {404, 409}:
+                    raise
     return warnings

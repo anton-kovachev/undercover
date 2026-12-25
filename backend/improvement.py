@@ -31,7 +31,9 @@ class ImprovementRepository:
         self._db = db
         self._configuration = configuration
 
-    def start(self, reason: str, started_by: str) -> ImprovementRound:
+    def start(
+        self, reason: str, started_by: str, round_id: str | None = None
+    ) -> ImprovementRound:
         """Create one durable round using immutable startup snapshots."""
         active = self._db.fetch_one(
             "SELECT round_id FROM improvement_rounds WHERE status NOT IN (?, ?, ?)",
@@ -43,7 +45,7 @@ class ImprovementRepository:
         recipe = self._configuration.current_recipe()
         settings = self._configuration.settings().settings
         timestamp = now()
-        round_id = f"ROUND-{uuid.uuid4().hex[:8].upper()}"
+        round_id = round_id or f"ROUND-{uuid.uuid4().hex[:8].upper()}"
         self._db.execute(
             "INSERT INTO improvement_rounds "
             "(round_id, status, recipe_version, recipe_snapshot, settings_snapshot, "
@@ -152,6 +154,17 @@ class ImprovementRepository:
         approved: bool,
         reason: str,
     ) -> ImprovementProposal:
+        """Apply a proposal decision atomically."""
+        with self._db.transaction():
+            return self._decide_proposal(proposal_id, handler_id, approved, reason)
+
+    def _decide_proposal(
+        self,
+        proposal_id: str,
+        handler_id: str,
+        approved: bool,
+        reason: str,
+    ) -> ImprovementProposal:
         """Record a handler decision without applying an unapproved proposal."""
         proposal = self._db.fetch_one(
             "SELECT * FROM improvement_proposals WHERE proposal_id = ?",
@@ -186,18 +199,104 @@ class ImprovementRepository:
             )
             round_status = "evaluating"
         elif approved:
-            self._configuration.create_recipe_version(
-                str(proposal["recipe"]),
-                str(proposal["change_summary"]),
-                "improver",
-                handler_id,
+            row = self._db.fetch_one("SELECT MAX(version) AS v FROM recipe_versions")
+            version = int(row["v"] if row else 0) + 1
+            timestamp = now()
+            self._db.execute("UPDATE recipe_versions SET is_current = ?", (False,))
+            self._db.execute(
+                "INSERT INTO recipe_versions "
+                "(version, recipe, change_summary, proposed_by, approved_by, "
+                "created_at, approved_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    version,
+                    str(proposal["recipe"]),
+                    str(proposal["change_summary"]),
+                    "improver",
+                    handler_id,
+                    timestamp,
+                    timestamp,
+                    True,
+                ),
             )
         self._db.execute(
             "UPDATE improvement_rounds SET status = ?, progress = NULL, "
             "updated_at = ? WHERE round_id = ?",
             (round_status, now(), round_id),
         )
+        self._db.execute(
+            "UPDATE improvement_proposals SET review_applied = 1 WHERE proposal_id = ?",
+            (proposal_id,),
+        )
         return self.get_proposal(proposal_id)
+
+    def record_review(
+        self, proposal_id: str, handler_id: str, approved: bool, reason: str
+    ) -> ImprovementProposal:
+        """Record a review without activating its version until work is taken."""
+        proposal = self.get_proposal(proposal_id)
+        self._require_open(proposal.round_id)
+        if proposal.status != "pending":
+            raise ValueError("Improvement proposal has already been decided")
+        self._db.execute(
+            "UPDATE improvement_proposals SET status = ?, handler_id = ?, "
+            "handler_reason = ?, decided_at = ?, review_applied = 0 "
+            "WHERE proposal_id = ? AND status = 'pending'",
+            (
+                "approved" if approved else "rejected",
+                handler_id,
+                reason,
+                now(),
+                proposal_id,
+            ),
+        )
+        self._db.execute(
+            "UPDATE improvement_rounds SET status = 'running', progress = NULL, "
+            "updated_at = ? WHERE round_id = ?",
+            (now(), proposal.round_id),
+        )
+        return self.get_proposal(proposal_id)
+
+    def activate_review(self, proposal_id: str) -> ImprovementProposal:
+        """Apply a recorded review once the owning agent takes the round."""
+        row = self._db.fetch_one(
+            "SELECT * FROM improvement_proposals WHERE proposal_id = ?", (proposal_id,)
+        )
+        if row is None or row["status"] == "pending":
+            raise ValueError("No recorded review exists")
+        self._require_open(str(row["round_id"]))
+        if int(row["review_applied"]):
+            return self.get_proposal(proposal_id)
+        self._db.execute(
+            "UPDATE improvement_proposals SET status = 'pending' WHERE proposal_id = ?",
+            (proposal_id,),
+        )
+        return self._decide_proposal(
+            proposal_id,
+            str(row["handler_id"]),
+            row["status"] == "approved",
+            str(row["handler_reason"] or ""),
+        )
+
+    def clear_review(self, proposal_id: str) -> None:
+        """Restore an unactivated review after definite non-delivery."""
+        proposal = self.get_proposal(proposal_id)
+        self._db.execute(
+            "UPDATE improvement_proposals SET status = 'pending', handler_id = NULL, "
+            "handler_reason = NULL, decided_at = NULL "
+            "WHERE proposal_id = ? AND review_applied = 0",
+            (proposal_id,),
+        )
+        self._db.execute(
+            "UPDATE improvement_rounds SET status = ?, updated_at = ? "
+            "WHERE round_id = ?",
+            (
+                "waiting_for_recipe_approval"
+                if proposal.kind == "recipe"
+                else "waiting_for_change_approval",
+                now(),
+                proposal.round_id,
+            ),
+        )
 
     def propose_recipe(
         self, round_id: str, recipe: str, change_summary: str, reason: str
@@ -293,6 +392,11 @@ class ImprovementRepository:
 
     def conclude(self, round_id: str) -> ImprovementRound:
         """Score the tried version, then keep it or roll it back."""
+        with self._db.transaction():
+            return self.conclude_in_transaction(round_id)
+
+    def conclude_in_transaction(self, round_id: str) -> ImprovementRound:
+        """Conclude within an existing ownership transaction."""
         round_record = self._require_open(round_id)
         if round_record.tried_version is None:
             raise ValueError("No change has been approved in this round")
@@ -303,7 +407,12 @@ class ImprovementRepository:
         if self._stopped_by_budget(round_id):
             verdict, why = "rolled_back", "An evaluation stopped at the spending limit"
         if verdict == "kept":
-            self._configuration.make_current(round_record.tried_version)
+            self._configuration.get_configuration(round_record.tried_version)
+            self._db.execute("UPDATE agent_configurations SET is_current = ?", (False,))
+            self._db.execute(
+                "UPDATE agent_configurations SET is_current = ? WHERE version = ?",
+                (True, round_record.tried_version),
+            )
         self._db.execute(
             "UPDATE improvement_rounds SET before_scores = ?, after_scores = ?, "
             "verdict = ?, verdict_reason = ?, status = ?, progress = NULL, "

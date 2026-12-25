@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException
 
+from backend.claim_coordination import ClaimCoordinator
 from backend.dependencies import (
     ClaimsDep,
     CompanyDep,
@@ -83,9 +84,20 @@ def calculate_payout(
     request: PayoutRequest,
     policies: PoliciesDep,
     claims: ClaimsDep,
+    db: DatabaseDep,
     _: SharedAccessDep,
 ) -> PayoutResponse:
     """Calculate a claim's payout from the policy rules and keep the calculation."""
+    with db.transaction():
+        ClaimCoordinator(db).require_current(
+            request.claim_id, request.claim_lease_token
+        )
+        return _calculate_payout(request, policies, claims)
+
+
+def _calculate_payout(
+    request: PayoutRequest, policies: PoliciesDep, claims: ClaimsDep
+) -> PayoutResponse:
     claim = claims.get(request.claim_id)
     if claim is None:
         raise HTTPException(404, f"Claim {request.claim_id} not found")

@@ -285,3 +285,24 @@ it("explains a failed round in the history", async () => {
   expect(screen.getByText("The inference provider timed out.")).toBeDefined();
   expect(screen.getByText("Evaluating the new version")).toBeDefined();
 });
+
+it("shows why an improvement round stopped in its history", async () => {
+  const stopped = improvementRound({
+    round_id: "RND-4",
+    status: "stopped",
+    error_reason: "The agent stopped sending heartbeats.",
+  });
+  stubFetch({
+    "GET /api/handlers": handlers,
+    "GET /api/improvement/rounds": [stopped],
+    "GET /api/improvement/rounds/current": null,
+    "GET /api/configuration": [],
+    "GET /api/recipes": [],
+  });
+  render(<ImprovementView />);
+
+  fireEvent.click(await screen.findByText("RND-4"));
+  expect(
+    screen.getByText("The agent stopped sending heartbeats."),
+  ).toBeDefined();
+});

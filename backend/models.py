@@ -3,7 +3,14 @@
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 MAX_AMOUNT = 1_000_000.0
 
@@ -34,6 +41,7 @@ class ClaimStatus(StrEnum):
     WAITING = "waiting"
     IN_PROGRESS = "in_progress"
     WAITING_FOR_SIGN_OFF = "waiting_for_sign_off"
+    SENT_BACK = "sent_back"
     DECIDED = "decided"
     ERROR = "error"
 
@@ -55,6 +63,7 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    STOPPED = "stopped"
 
 
 class UsageRequest(BaseModel):
@@ -164,6 +173,22 @@ class ClaimSummary(BaseModel):
     thread_id: str | None = None
 
 
+class ClaimDecisionReview(BaseModel):
+    """A decision returned by a handler for another review."""
+
+    review_id: str
+    decision: DecisionType
+    payout: float | None
+    reason: str | None
+    policy_section: str | None
+    decided_by: str | None
+    decided_at: str | None
+    handler_id: str
+    handler_name: str
+    note: str
+    created_at: str
+
+
 class Claim(ClaimSummary):
     """A claim in full."""
 
@@ -196,6 +221,13 @@ class Claim(ClaimSummary):
     manual_version: str | None = None
     hold_source: str | None = None
     hold_reason: str | None = None
+    decision_history: list[ClaimDecisionReview] = []
+
+
+class ClaimStarted(Claim):
+    """A claim and its newly issued worker-only capability."""
+
+    claim_lease_token: str = Field(min_length=1)
 
 
 class Plan(BaseModel):
@@ -428,6 +460,7 @@ class ImprovementRecipeProposalRequest(BaseModel):
     recipe: str = Field(min_length=1)
     change_summary: str = Field(min_length=1)
     reason: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class ImprovementEvaluationRequest(BaseModel):
@@ -437,6 +470,7 @@ class ImprovementEvaluationRequest(BaseModel):
     tiny: bool
     concurrency: int = Field(ge=1, le=25)
     configuration_version: int = Field(ge=1)
+    lease_token: str = Field(min_length=1)
 
 
 class ImprovementRecordedDecisionRequest(BaseModel):
@@ -453,22 +487,33 @@ class EvaluationStopRequest(BaseModel):
     reason: str = Field(min_length=1)
 
 
+class AgentEvaluationStopRequest(EvaluationStopRequest):
+    """An evaluation stop reported by its owning agent."""
+
+    kind: Literal["evaluation", "round"]
+    work_id: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
+
+
 class ImprovementProgressRequest(BaseModel):
     """What the improver is doing right now."""
 
     progress: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class ImprovementFailureRequest(BaseModel):
     """An unexpected failure reported by the improver service."""
 
     reason: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class ImprovementCostRequest(BaseModel):
     """The improver's own model cost for a stretch of work."""
 
     cost: float = Field(ge=0)
+    lease_token: str = Field(min_length=1)
 
 
 class ImprovementDecisionRequest(BaseModel):
@@ -486,6 +531,7 @@ class ImprovementConfigurationProposalRequest(BaseModel):
     reasoning_effort: str = Field(min_length=1)
     change_summary: str = Field(min_length=1)
     reason: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class SettingsUpdateRequest(PlatformSettings):
@@ -538,6 +584,7 @@ class PayoutRequest(BaseModel):
     ]
     lines: list["PayoutLineRequest"]
     paid_by_others: float = Field(ge=0, allow_inf_nan=False)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class PayoutLineRequest(BaseModel):
@@ -577,6 +624,7 @@ class ClaimErrorRequest(BaseModel):
     """A model or inference-provider failure for a claim."""
 
     reason: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class ResetClaimsRequest(BaseModel):
@@ -596,6 +644,7 @@ class RecoveryRequest(BaseModel):
 
     status: str = Field(min_length=1)
     checkpoint_at: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class TextDocument(BaseModel):
@@ -612,6 +661,7 @@ class DecisionRequest(BaseModel):
     reason: str
     policy_section: str
     decided_by: str
+    claim_lease_token: str = Field(min_length=1)
 
 
 class EventRequest(BaseModel):
@@ -619,6 +669,7 @@ class EventRequest(BaseModel):
 
     kind: str = Field(min_length=1)
     message: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class ClaimSourceRequest(BaseModel):
@@ -632,12 +683,14 @@ class ClaimSourceRequest(BaseModel):
     system: str
     owner: str
     reviewed: str
+    claim_lease_token: str = Field(min_length=1)
 
 
 class HoldRequest(BaseModel):
     """Why the Gateway refused a payment the claim's own rules allow."""
 
     reason: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class SignOffRequest(BaseModel):
@@ -650,13 +703,28 @@ class SignOffRejectionRequest(BaseModel):
     """A handler's reason for rejecting a proposed payout."""
 
     handler_id: str
-    note: str = Field(min_length=1)
+    note: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("note")
+    @classmethod
+    def note_has_content(cls, value: str) -> str:
+        """Require a note containing non-whitespace characters."""
+        if not value.strip():
+            raise ValueError("A note is required")
+        return value
+
+
+class ClaimLeaseRequest(BaseModel):
+    """Opaque owner token for taking or renewing a sent-back claim."""
+
+    token: str = Field(min_length=1, max_length=128)
 
 
 class PaymentRequest(BaseModel):
     """A payment of a claim."""
 
     amount: Money
+    claim_lease_token: str = Field(min_length=1)
 
 
 class Payment(BaseModel):
@@ -727,6 +795,9 @@ class EvaluationResultRequest(BaseModel):
     status: str = Field(min_length=1)
     cost: float = Field(ge=0, allow_inf_nan=False)
     duration_seconds: float = Field(ge=0, allow_inf_nan=False)
+    kind: Literal["evaluation", "round"]
+    work_id: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class EvaluationStatus(StrEnum):
@@ -825,6 +896,7 @@ class HarnessActivityRequest(BaseModel):
     source: str = Field(min_length=1)
     kind: str = Field(min_length=1)
     message: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class HarnessRun(BaseModel):
@@ -838,18 +910,35 @@ class HarnessRun(BaseModel):
     updated_at: str
     todos: list[HarnessTodo]
     configuration_version: int = 1
+    concurrency: int = 1
+
+
+class WorkLeaseRequest(BaseModel):
+    """The owner identity for one global work lease."""
+
+    kind: Literal["dispatch", "evaluation", "round"]
+    work_id: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
+
+
+class WorkFailureRequest(WorkLeaseRequest):
+    """The owner identity and reason for failed global work."""
+
+    reason: str = Field(min_length=1)
 
 
 class ClaimRetryRequest(BaseModel):
     """A retryable claim-worker failure."""
 
     reason: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class ClaimEscalationRequest(BaseModel):
     """Why automatic claim handling stopped."""
 
     reason: str = Field(min_length=1)
+    lease_token: str = Field(min_length=1)
 
 
 class BreakerState(BaseModel):
@@ -881,6 +970,12 @@ class RunCompletionRequest(BaseModel):
     """The handler-facing summary of a completed queue run."""
 
     summary: str = Field(min_length=1)
+
+
+class OwnedRunCompletionRequest(RunCompletionRequest):
+    """The final run summary and the worker's ownership token."""
+
+    lease_token: str = Field(min_length=1)
 
 
 class AvailableClaim(BaseModel):

@@ -168,6 +168,9 @@ export function ScoreboardView() {
                   <td>{evaluation.set_label}</td>
                   <td>
                     <StatusLabel status={evaluation.status} />
+                    {evaluation.status === "stopped" && evaluation.summary && (
+                      <p>{evaluation.summary}</p>
+                    )}
                   </td>
                   <td className="number">
                     {percentage(evaluation.metrics.decision_accuracy)}

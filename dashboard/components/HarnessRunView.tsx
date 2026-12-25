@@ -27,7 +27,10 @@ const keepRunPolling = (current: HarnessRun) => current.status === "running";
 const PENDING_RUN_STATUSES = ["planned", "running", "paused"];
 
 function hasPendingRun(run: HarnessRun): boolean {
-  return PENDING_RUN_STATUSES.includes(run.status);
+  return (
+    PENDING_RUN_STATUSES.includes(run.status) ||
+    (run.status === "stopped" && Boolean(run.summary))
+  );
 }
 
 function breakerOutlook(breaker: BreakerState): string {
@@ -181,7 +184,9 @@ export function HarnessRunView() {
       </summary>
       <div className="current-run-content">
         <p className="current-run-meta">
-          Working up to {run.claim_cap} claims.
+          {run.status === "stopped"
+            ? `Claim limit: ${String(run.claim_cap)}.`
+            : `Working up to ${String(run.claim_cap)} claims.`}
         </p>
         {run.summary && <p>{run.summary}</p>}
         {tripped.map((breaker) => (

@@ -69,7 +69,7 @@ class DashboardFiles(StaticFiles):
 
 def create_app(  # noqa: C901, PLR0915
     settings: Settings | None = None,
-    runner: AgentRunner = run_real_agent,
+    runner: AgentRunner | None = None,
     resume_runner: ResumeRunner | None = None,
     dispatch_runner: DispatchRunner = start_dispatch,
     resume_dispatch_runner: ResumeDispatchRunner = resume_dispatch,
@@ -90,7 +90,7 @@ def create_app(  # noqa: C901, PLR0915
             raise RuntimeError("DATABASE_URL must name a PostgreSQL database.")
         db = Database(
             database,
-            durable=bool(settings.agent_url),
+            durable=bool(settings.agent_url or os.getenv("UNDERCOVER_AGENT_RUNTIME")),
         )
         seed(db, DATA_DIR)
         return db
@@ -105,14 +105,14 @@ def create_app(  # noqa: C901, PLR0915
     app = FastAPI(title="UnderCover", lifespan=lifespan)
     app.state.settings = settings
     app.state.open_database = open_database
-    app.state.runner = runner
+    app.state.runner = runner if runner is not None else run_real_agent
     app.state.dispatch_runner = dispatch_runner
     app.state.resume_dispatch_runner = resume_dispatch_runner
-    app.state.durable = bool(settings.agent_url)
-    app.state.resume_runner = (
-        None
-        if os.getenv("AWS_LAMBDA_FUNCTION_NAME")
-        else resume_runner or (resume_durable_agent if settings.agent_url else None)
+    app.state.durable = bool(
+        settings.agent_url or os.getenv("UNDERCOVER_AGENT_RUNTIME")
+    )
+    app.state.resume_runner = resume_runner or (
+        resume_durable_agent if app.state.durable else None
     )
     app.include_router(harness.router)
     app.include_router(breakers.router)

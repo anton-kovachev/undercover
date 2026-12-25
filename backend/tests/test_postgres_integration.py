@@ -11,7 +11,10 @@ the product itself. Point it at a disposable scratch database, for example:
 
 import os
 from collections.abc import Iterator
-from typing import cast
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from threading import Barrier, Event
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -24,6 +27,7 @@ from agent import graph as graph_module
 from agent.api import BackendApi
 from agent.graph import run_durable
 from agent.screening import Screening, ScreeningOutcome
+from backend import invocation
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.database import Database
 from backend.item_backfill import BackfillResult, ItemBackfillRepository
@@ -31,6 +35,8 @@ from backend.item_memory import ItemMemoryRepository, screening_fingerprint
 from backend.main import create_app
 from backend.seed import seed
 from backend.settings import DATA_DIR, Environment, Settings
+from backend.testing import record_calculation
+from backend.work_coordination import STALE_REASON, WorkCoordinator, WorkLease
 
 DATABASE_URL = os.getenv("POSTGRES_INTEGRATION_TEST_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -63,7 +69,11 @@ def postgres_client() -> Iterator[TestClient]:
         allow_sqlite=False,
         api_key="postgres-test-key",
     )
-    app: FastAPI = create_app(settings, runner=lambda claim_id, thread_id: None)
+    app: FastAPI = create_app(
+        settings,
+        runner=lambda claim_id, thread_id: None,
+        resume_runner=lambda claim_id, thread_id, status, handler, note: None,
+    )
     with TestClient(app) as client:
         client.headers.update({"X-API-Key": settings.api_key})
         yield client
@@ -127,6 +137,170 @@ def test_a_durable_dispatch_status_round_trips_through_postgres(
     claim = claims.get("CLM-1001")
     assert claim is not None
     assert claim.dispatch_status == "failed"
+
+
+def test_postgres_work_coordination_serializes_starts_and_stale_takeover(
+    postgres_db: Database,
+) -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator = WorkCoordinator(postgres_db, lambda: now)
+    coordinator.initialize()
+    barrier = Barrier(2)
+
+    def unexpected_stale(work: WorkLease, reason: str) -> None:
+        raise AssertionError(f"Unexpected stale work: {work}, {reason}")
+
+    def start(work_id: str) -> bool:
+        barrier.wait()
+        with postgres_db.transaction():
+            return coordinator.claim("dispatch", work_id, unexpected_stale).acquired
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(start, ("run-1", "run-2")))
+    assert sorted(results) == [False, True]
+    original = coordinator.current()
+    assert original is not None
+    with postgres_db.transaction():
+        assert not coordinator.claim("round", "fresh", unexpected_stale).acquired
+
+    now += timedelta(minutes=5)
+    stopped: list[tuple[WorkLease, str]] = []
+    with postgres_db.transaction():
+        replacement = coordinator.claim(
+            "round", "replacement", lambda work, reason: stopped.append((work, reason))
+        )
+        assert replacement.acquired
+        assert not coordinator.heartbeat(original)
+        assert not coordinator.release(original)
+    assert stopped == [(original, STALE_REASON)]
+    assert coordinator.current() == replacement.work
+    with postgres_db.transaction():
+        assert coordinator.release(replacement.work)
+
+
+def test_postgres_rejects_stale_claim_decisions_and_payments(
+    postgres_db: Database,
+    postgres_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payloads: list[dict[str, Any]] = []
+
+    def accept(payload: dict[str, Any]) -> dict[str, bool]:
+        payloads.append(payload)
+        return {"accepted": True}
+
+    monkeypatch.setattr(invocation, "invoke_agent", accept)
+
+    def start() -> tuple[str, str, dict[str, str]]:
+        response = postgres_client.post("/api/dispatches", json={"concurrency": 1})
+        assert response.status_code == 200, response.text
+        run_id = response.json()["run_id"]
+        owner = {
+            "kind": "dispatch",
+            "work_id": run_id,
+            "lease_token": str(payloads[-1]["lease_token"]),
+        }
+        claim_id = postgres_client.get(f"/api/runs/{run_id}").json()["todos"][0][
+            "claim_id"
+        ]
+        started = postgres_client.post(f"/api/claims/{claim_id}/start", json=owner)
+        assert started.status_code == 200, started.text
+        claimed = postgres_client.post(
+            f"/api/runs/{run_id}/claims/{claim_id}/start", json=owner
+        )
+        assert claimed.status_code == 200, claimed.text
+        return claim_id, started.json()["claim_lease_token"], owner
+
+    claim_id, old, _ = start()
+    postgres_db.execute(
+        "UPDATE work_coordination SET started_at_us = 0, heartbeat_at_us = 0"
+    )
+    new_claim, current, owner = start()
+    assert new_claim == claim_id
+    endpoint = f"/api/claims/{claim_id}"
+    record_calculation(postgres_client, claim_id, 100, current)
+    decision = {
+        "decision": "approve",
+        "payout": 100,
+        "reason": "Covered",
+        "policy_section": "Section 3",
+        "decided_by": "Agent",
+    }
+    assert (
+        postgres_client.post(
+            f"{endpoint}/decision", json={**decision, "claim_lease_token": old}
+        ).status_code
+        == 409
+    )
+    assert (
+        postgres_client.post(
+            f"{endpoint}/decision", json={**decision, "claim_lease_token": current}
+        ).status_code
+        == 200
+    )
+    assert (
+        postgres_client.post(
+            f"{endpoint}/payment", json={"amount": 100, "claim_lease_token": old}
+        ).status_code
+        == 409
+    )
+    assert postgres_client.get(endpoint).json()["paid_amount"] is None
+    assert (
+        postgres_client.post(
+            f"{endpoint}/payment", json={"amount": 100, "claim_lease_token": current}
+        ).status_code
+        == 200
+    )
+    postgres_client.post("/api/work/fail", json={**owner, "reason": "Test completed"})
+
+
+def test_postgres_sign_off_and_send_back_have_one_winner(
+    postgres_client: TestClient,
+) -> None:
+    endpoint = "/api/claims/CLM-1010"
+    started = postgres_client.post(f"{endpoint}/start-direct")
+    assert started.status_code == 200, started.text
+    token = started.json()["claim_lease_token"]
+    record_calculation(postgres_client, "CLM-1010", 1250, token)
+    decided = postgres_client.post(
+        f"{endpoint}/decision",
+        json={
+            "decision": "approve",
+            "payout": 1250,
+            "reason": "Covered",
+            "policy_section": "Section 3",
+            "decided_by": "Agent",
+            "claim_lease_token": token,
+        },
+    )
+    assert decided.status_code == 200, decided.text
+    ready = postgres_client.post(
+        f"{endpoint}/recovery",
+        json={
+            "status": "waiting_for_sign_off",
+            "checkpoint_at": "2026-01-01T00:00:00+00:00",
+            "claim_lease_token": token,
+        },
+    )
+    assert ready.status_code == 200, ready.text
+    barrier = Barrier(2)
+
+    def review(action: str) -> int:
+        barrier.wait()
+        body = {"handler_id": "HND-01"}
+        if action == "reject-sign-off":
+            body["note"] = "Review the policy."
+        return postgres_client.post(f"{endpoint}/{action}", json=body).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(review, ("sign-off", "reject-sign-off")))
+    assert sorted(statuses) == [200, 409]
+    claim = postgres_client.get(endpoint).json()
+    if claim["status"] == "decided":
+        assert claim["paid_amount"] == 1250
+    else:
+        assert claim["status"] == "sent_back"
+        assert claim["paid_amount"] is None
 
 
 def test_item_memory_tasks_round_trip_through_postgres(postgres_db: Database) -> None:
@@ -197,6 +371,7 @@ def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
     """A rebuilt PostgresSaver resumes the same interrupted claim thread."""
     monkeypatch.delenv("DURABLE_CHECKPOINTER", raising=False)
     monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "postgres-test-key")
     graph_module._postgres_savers.clear()
     monkeypatch.setattr(
         graph_module,
@@ -207,9 +382,29 @@ def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
         ),
     )
     api = BackendApi(cast(httpx.Client, postgres_client))
-    started = api.start_claim("CLM-1003")
+    started = api.start_direct_claim("CLM-1003")
+    api = api.for_claim("CLM-1003", str(started["claim_lease_token"]))
     thread_id = str(started["thread_id"])
+    claim = api.get_claim("CLM-1003")
+    deductible = api.get_policy(claim["policy_id"])["plan"]["deductible"]
 
+    def calculate(payout: float) -> None:
+        result = api.calculate_payout(
+            "CLM-1003",
+            claim["policy_id"],
+            "emergency_medical",
+            [
+                {
+                    "description": "Expense",
+                    "amount": payout + deductible,
+                    "kind": "expense",
+                }
+            ],
+            0,
+        )
+        assert result["payout"] == payout
+
+    calculate(1250)
     first = run_durable(
         api,
         "CLM-1003",
@@ -219,6 +414,7 @@ def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
     )
     assert first == "Waiting for handler sign-off."
     assert api.get_claim("CLM-1003")["attempt_count"] == 1
+    api.release_claim_capability("CLM-1003", str(started["claim_lease_token"]))
 
     graph_module._postgres_savers.clear()
     state = graph_module.build_graph(
@@ -236,6 +432,9 @@ def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
     )
     assert rejected.status_code == 200
 
+    taken = api.take_sent_back_claim("CLM-1003", "postgres-test-resume")
+    api = api.for_claim("CLM-1003", str(taken["claim_lease_token"]))
+    calculate(900)
     result = run_durable(
         api,
         "CLM-1003",
@@ -256,6 +455,183 @@ def test_postgres_checkpoint_survives_graph_rebuild_and_rejected_sign_off(
 
     payments = postgres_client.get("/api/claims/CLM-1003").json()["paid_amount"]
     assert payments == 900
+
+
+def test_review_cannot_overtake_a_postgres_interrupt(
+    postgres_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DURABLE_CHECKPOINTER", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "postgres-test-key")
+    graph_module._postgres_savers.clear()
+    claim_id = "CLM-1008"
+    api = BackendApi(cast(httpx.Client, postgres_client))
+    started = api.start_direct_claim(claim_id)
+    api = api.for_claim(claim_id, str(started["claim_lease_token"]))
+    thread_id = str(started["thread_id"])
+    record_calculation(
+        postgres_client, claim_id, 1250, str(started["claim_lease_token"])
+    )
+    decided, continue_graph = Event(), Event()
+    original = api.record_decision
+
+    def pause_after_decision(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        decided.set()
+        assert continue_graph.wait(20)
+        return result
+
+    monkeypatch.setattr(api, "record_decision", pause_after_decision)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(
+            run_durable,
+            api,
+            claim_id,
+            thread_id,
+            GraphStub(messages=iter([_decision_message(claim_id, 1250)])),
+        )
+        try:
+            assert decided.wait(20)
+            for action, body in (
+                ("sign-off", {"handler_id": "HND-01"}),
+                (
+                    "reject-sign-off",
+                    {"handler_id": "HND-01", "note": "Review the policy."},
+                ),
+            ):
+                response = postgres_client.post(
+                    f"/api/claims/{claim_id}/{action}", json=body
+                )
+                assert response.status_code == 409, response.text
+            assert api.get_claim(claim_id)["paid_amount"] is None
+        finally:
+            continue_graph.set()
+        assert future.result(timeout=30) == "Waiting for handler sign-off."
+
+    snapshot = graph_module.build_graph(
+        api, GraphStub(messages=iter([])), thread_id=thread_id, claim_id=claim_id
+    ).get_state({"configurable": {"thread_id": thread_id}})
+    assert snapshot.interrupts
+    signed = postgres_client.post(
+        f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+    )
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["paid_amount"] == 1250
+
+
+def test_review_lock_recovers_after_checkpoint_before_acknowledgement(
+    postgres_client: TestClient, postgres_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DURABLE_CHECKPOINTER", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "postgres-test-key")
+    graph_module._postgres_savers.clear()
+    claim_id = "CLM-1011"
+    api = BackendApi(cast(httpx.Client, postgres_client))
+    started = api.start_direct_claim(claim_id)
+    token = str(started["claim_lease_token"])
+    thread_id = str(started["thread_id"])
+    api = api.for_claim(claim_id, token)
+    record_calculation(postgres_client, claim_id, 1250, token)
+    original = api.record_recovery
+
+    def fail_acknowledgement(claim: str, status: str, checkpoint_at: str) -> None:
+        if status == "waiting_for_sign_off":
+            raise RuntimeError("Acknowledgement interrupted")
+        original(claim, status, checkpoint_at)
+
+    monkeypatch.setattr(api, "record_recovery", fail_acknowledgement)
+    with pytest.raises(RuntimeError, match="Acknowledgement interrupted"):
+        run_durable(
+            api,
+            claim_id,
+            thread_id,
+            GraphStub(messages=iter([_decision_message(claim_id, 1250)])),
+        )
+    assert (
+        postgres_client.post(
+            f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+        ).status_code
+        == 409
+    )
+    postgres_db.execute(
+        "UPDATE claim_work_capabilities SET heartbeat_at_us = 0 WHERE claim_id = ?",
+        (claim_id,),
+    )
+    recovered = postgres_client.post(f"/api/claims/{claim_id}/start-direct")
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["thread_id"] == thread_id
+    current = BackendApi(cast(httpx.Client, postgres_client)).for_claim(
+        claim_id, recovered.json()["claim_lease_token"]
+    )
+    assert (
+        run_durable(current, claim_id, thread_id, GraphStub(messages=iter([])))
+        == "Waiting for handler sign-off."
+    )
+    signed = postgres_client.post(
+        f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+    )
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["paid_amount"] == 1250
+
+
+def test_review_lock_recovers_when_worker_stops_before_interrupt(
+    postgres_client: TestClient, postgres_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DURABLE_CHECKPOINTER", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("UNDERCOVER_API_KEY", "postgres-test-key")
+    graph_module._postgres_savers.clear()
+    claim_id = "CLM-1012"
+    api = BackendApi(cast(httpx.Client, postgres_client))
+    started = api.start_direct_claim(claim_id)
+    token = str(started["claim_lease_token"])
+    thread_id = str(started["thread_id"])
+    api = api.for_claim(claim_id, token)
+    record_calculation(postgres_client, claim_id, 1250, token)
+    original = api.record_event
+
+    def fail_before_interrupt(claim: str, kind: str, message: str) -> Any:
+        if kind == "tool_result" and "submit_decision" in message:
+            raise RuntimeError("Worker interrupted before review checkpoint")
+        return original(claim, kind, message)
+
+    monkeypatch.setattr(api, "record_event", fail_before_interrupt)
+    with pytest.raises(RuntimeError, match="Worker interrupted"):
+        run_durable(
+            api,
+            claim_id,
+            thread_id,
+            GraphStub(messages=iter([_decision_message(claim_id, 1250)])),
+        )
+    assert (
+        postgres_client.post(
+            f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+        ).status_code
+        == 409
+    )
+    postgres_db.execute(
+        "UPDATE claim_work_capabilities SET heartbeat_at_us = 0 WHERE claim_id = ?",
+        (claim_id,),
+    )
+    recovered = postgres_client.post(f"/api/claims/{claim_id}/start-direct")
+    assert recovered.status_code == 200, recovered.text
+    current = BackendApi(cast(httpx.Client, postgres_client)).for_claim(
+        claim_id, recovered.json()["claim_lease_token"]
+    )
+    assert (
+        run_durable(current, claim_id, thread_id, GraphStub(messages=iter([])))
+        == "Waiting for handler sign-off."
+    )
+    snapshot = graph_module.build_graph(
+        current, GraphStub(messages=iter([])), thread_id=thread_id, claim_id=claim_id
+    ).get_state({"configurable": {"thread_id": thread_id}})
+    assert snapshot.interrupts
+    signed = postgres_client.post(
+        f"/api/claims/{claim_id}/sign-off", json={"handler_id": "HND-01"}
+    )
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["paid_amount"] == 1250
 
 
 def test_the_shared_pool_blocks_rather_than_errors_past_its_budget(

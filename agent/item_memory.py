@@ -10,6 +10,8 @@ from typing import Any
 from botocore.exceptions import ClientError
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.api import BackendApi
+from agent.aws import aws_region
 from agent.memory import (
     NOT_FOUND,
     CustomerMemory,
@@ -135,11 +137,17 @@ class ItemMemory:
     """Write immutable item snapshots and publish them with an S3 condition."""
 
     def __init__(
-        self, config: ItemMemoryConfig, s3: Any, vectors: Any, runtime: Any
+        self,
+        config: ItemMemoryConfig,
+        s3: Any,
+        vectors: Any,
+        runtime: Any,
+        api: BackendApi | None = None,
     ) -> None:
         self.config = config
         self.s3 = s3
         self.vectors = vectors
+        self.api = api
         self.embedding = CustomerMemory(config.memory, s3, vectors, runtime)
 
     @staticmethod
@@ -206,7 +214,7 @@ class ItemMemory:
             {field: record.get(field) for field in ItemMatch.model_fields}
         )
 
-    def verified(
+    def verified(  # noqa: C901, PLR0912
         self, metadata: dict[str, Any], customer_id: str, exclude_claim: str
     ) -> ItemMatch | None:
         """Verify the customer, current snapshot and authoritative item object."""
@@ -235,10 +243,23 @@ class ItemMemory:
         manifest, _ = self._manifest(f"{prefix}/manifest.json")
         if manifest is None or manifest.get("version") != version:
             return None
+        if self.api is None:
+            raise RuntimeError(
+                "Item search requires the backend publication authority."
+            )
+        current = self.api.current_item_memory_task(claim_id)
+        if current is None or current.get("revision") != manifest.get("revision"):
+            return None
+        if current.get("customer_id") != customer_id:
+            raise ValueError("Item task does not match its customer.")
+        expected_hash = _digest(_encoded(current["items"]).decode("utf-8"))
+        if manifest.get("content_hash") != expected_hash:
+            return None
         if (
             manifest.get("customer_id") != customer_id
             or manifest.get("claim_id") != claim_id
             or not isinstance(manifest.get("count"), int)
+            or manifest["count"] != len(current["items"])
             or position >= manifest["count"]
         ):
             raise ValueError("Invalid item memory manifest.")
@@ -250,7 +271,14 @@ class ItemMemory:
             if error.response["Error"]["Code"] in NOT_FOUND:
                 return None
             raise
-        return self._item_match(metadata, json.loads(response["Body"].read()))
+        match = self._item_match(metadata, json.loads(response["Body"].read()))
+        expected = ClaimedItem.model_validate(current["items"][position])
+        if (
+            match.model_dump(include=set(ClaimedItem.model_fields))
+            != expected.model_dump()
+        ):
+            raise ValueError("Item object does not match the published snapshot.")
+        return match
 
     def search(
         self,
@@ -260,6 +288,10 @@ class ItemMemory:
         options: ItemSearchOptions | None = None,
     ) -> ItemSearchResult:
         """Find bounded, verified item matches for one customer."""
+        if self.api is None:
+            raise RuntimeError(
+                "Item search requires the backend publication authority."
+            )
         _identifier(customer_id)
         _identifier(exclude_claim)
         if not query.strip():
@@ -391,6 +423,7 @@ class ItemMemory:
                 Key=key,
                 Body=_encoded(record),
                 ContentType="application/json",
+                IfNoneMatch="*",
             )
             self.vectors.put_vectors(
                 vectorBucketName=self.config.memory.vector_bucket,
@@ -437,17 +470,18 @@ class ItemMemory:
         self._remove_retired(prefix, manifest)
 
 
-def item_memory_from_env() -> ItemMemory | None:
+def item_memory_from_env(api: BackendApi | None = None) -> ItemMemory | None:
     """Build the separately configured item store, or leave it disabled."""
     config = item_config_from_env()
     if config is None:
         return None
     import boto3  # noqa: PLC0415
 
-    session = boto3.Session(region_name=os.getenv("AWS_REGION", "us-east-1"))
+    session = boto3.Session(region_name=aws_region())
     return ItemMemory(
         config,
         session.client("s3"),
         session.client("s3vectors"),
         session.client("sagemaker-runtime"),
+        api,
     )

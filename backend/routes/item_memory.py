@@ -15,7 +15,9 @@ def queue_item_memory(
 ) -> ItemMemoryTask | None:
     """Queue the screened claim's item snapshot."""
     try:
-        return ItemMemoryRepository(db).queue(claim_id, request.fingerprint)
+        return ItemMemoryRepository(db).queue(
+            claim_id, request.fingerprint, claim_lease_token=request.claim_lease_token
+        )
     except ValueError as error:
         raise HTTPException(404, str(error)) from error
     except RuntimeError as error:
@@ -26,6 +28,14 @@ def queue_item_memory(
 def list_item_memory_tasks(db: DatabaseDep, _: AgentKeyDep) -> list[ItemMemoryTask]:
     """List pending item-memory snapshots."""
     return ItemMemoryRepository(db).pending()
+
+
+@router.get("/current/{claim_id}", operation_id="current_item_memory_task")
+def current_item_memory_task(
+    claim_id: str, db: DatabaseDep, _: AgentKeyDep
+) -> ItemMemoryTask | None:
+    """Return a published item revision only while its screened input matches."""
+    return ItemMemoryRepository(db).current(claim_id)
 
 
 @router.post("/{claim_id}/{revision}/done", operation_id="finish_item_memory_task")

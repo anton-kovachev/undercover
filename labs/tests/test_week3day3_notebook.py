@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import nbformat
 import pytest
@@ -135,6 +136,45 @@ def test_show_saved_reads_the_object():
     clients = Clients()
     clients.objects["customers/CUS-1/claim/CLM-1.json"] = b'{"text": "hello"}'
     assert lab.show_saved(clients, CONFIG, "CUS-1", "CLM-1")["text"] == "hello"
+
+
+def test_show_saved_uses_current_verified_memory_when_available():
+    memory = Mock()
+    memory.read_current.return_value = {"text": "current"}
+    result = lab.show_saved(Mock(), CONFIG, "CUS-1", "CLM-1", memory=memory)
+    assert result == {"text": "current"}
+    memory.read_current.assert_called_once_with("CUS-1", "CLM-1")
+
+
+
+def test_notebook_memory_search_uses_the_app_publication_authority():
+    notebook = nbformat.read(NOTEBOOK, as_version=4)
+    cell = next(cell for cell in notebook.cells if "memory = CustomerMemory(" in cell.source)
+    lab_memory = Mock()
+    lab_memory.names.return_value = ("objects", "vectors")
+    lab_memory.load_state.return_value = {"created": []}
+    memory_config = Mock()
+    backend_api = Mock()
+    http = Mock()
+    client = http.Client.return_value
+    scope = {
+        "account": "123456789012",
+        "region": "eu-north-1",
+        "app_url": "https://app.example",
+        "lab_memory": lab_memory,
+        "MemoryConfig": Mock(return_value=memory_config),
+        "BackendApi": backend_api,
+        "CustomerMemory": Mock(),
+        "httpx": http,
+        "s3": Mock(),
+        "s3vectors": Mock(),
+        "sagemaker_runtime": Mock(),
+    }
+    exec(compile(cell.source, "week3day3.ipynb", "exec"), scope)  # noqa: S102
+    http.Client.assert_called_once_with(base_url="https://app.example", timeout=60)
+    backend_api.assert_called_once_with(client)
+    assert scope["CustomerMemory"].call_args.args[-1] is backend_api.return_value
+
 
 
 def test_notebook_is_valid_and_has_no_agentcore_memory_calls():

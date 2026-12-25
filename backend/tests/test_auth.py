@@ -1,10 +1,12 @@
 from collections.abc import Iterator
+from typing import Any, cast
 
 import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend import invocation
 from backend.main import create_app
 from backend.settings import Environment, Settings
 
@@ -24,8 +26,14 @@ def auth_settings() -> Settings:  # noqa: S105
 
 
 @pytest.fixture
-def auth_app(auth_settings: Settings) -> FastAPI:
-    return create_app(
+def auth_app(auth_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        invocation,
+        "invoke_agent",
+        lambda payload: calls.append(payload) or {"accepted": True},
+    )
+    app = create_app(
         auth_settings,
         runner=lambda claim_id, thread_id: None,
         dispatch_runner=lambda concurrency: {
@@ -33,6 +41,8 @@ def auth_app(auth_settings: Settings) -> FastAPI:
             "run_id": f"RUN-{concurrency}",
         },
     )
+    app.state.test_invocations = calls
+    return app
 
 
 @pytest.fixture
@@ -63,6 +73,50 @@ def test_handler_action_rejects_agent_key_alone(auth_client: TestClient) -> None
     assert response.status_code == 401
 
 
+def test_capped_dispatch_requires_a_signed_in_handler(auth_client: TestClient) -> None:
+    path = "/api/dispatches/capped"
+    assert auth_client.post(path, json={"claim_cap": 1}).status_code == 401
+    assert (
+        auth_client.post(
+            path, json={"claim_cap": 1}, headers={"X-API-Key": "test-agent-key"}
+        ).status_code
+        == 401
+    )
+    response = auth_client.post(
+        path,
+        json={"claim_cap": 1},
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "started"
+
+
+def test_snapshot_dispatch_requires_a_signed_in_handler(
+    auth_client: TestClient,
+) -> None:
+    path = "/api/dispatches/snapshot-batch"
+    assert auth_client.post(path, json={"claim_ids": ["CLM-1001"]}).status_code == 401
+    assert (
+        auth_client.post(
+            path,
+            json={"claim_ids": ["CLM-1001"]},
+            headers={"X-API-Key": "test-agent-key"},
+        ).status_code
+        == 401
+    )
+    response = auth_client.post(
+        path,
+        json={"claim_ids": ["CLM-1001"]},
+        headers={
+            "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "started"
+
+
 @pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong-key"}])
 def test_agent_route_rejects_missing_or_wrong_key(
     auth_client: TestClient, headers: dict[str, str]
@@ -76,10 +130,17 @@ def test_agent_route_rejects_missing_or_wrong_key(
 
 
 def test_agent_route_accepts_the_right_key(auth_client: TestClient) -> None:
+    headers = {"X-API-Key": "test-agent-key"}
+    started = auth_client.post("/api/claims/CLM-1001/start-direct", headers=headers)
+    assert started.status_code == 200
     response = auth_client.post(
         "/api/claims/CLM-1001/events",
-        json={"kind": "test", "message": "test"},
-        headers={"X-API-Key": "test-agent-key"},
+        json={
+            "kind": "test",
+            "message": "test",
+            "claim_lease_token": started.json()["claim_lease_token"],
+        },
+        headers=headers,
     )
     assert response.status_code == 200
 
@@ -143,7 +204,8 @@ def test_registered_handler_can_start_dispatch(auth_client: TestClient) -> None:
         },
     )
     assert response.status_code == 200
-    assert response.json() == {"status": "started", "run_id": "RUN-3"}
+    assert response.json()["status"] == "started"
+    assert response.json()["run_id"].startswith("RUN-")
 
 
 def test_unknown_handler_email_is_forbidden(auth_client: TestClient) -> None:
@@ -189,6 +251,7 @@ def _start_round_and_proposal(auth_client: TestClient) -> str:
     )
     assert started.status_code == 200
     round_id = started.json()["round_id"]
+    lease_token = cast(Any, auth_client.app).state.test_invocations[-1]["lease_token"]
     proposed = auth_client.post(
         f"/api/improvement/rounds/{round_id}/proposals/configuration",
         json={
@@ -197,6 +260,7 @@ def _start_round_and_proposal(auth_client: TestClient) -> str:
             "reasoning_effort": "medium",
             "change_summary": "Ask for receipts over $500",
             "reason": "Receipts were missed on several claims",
+            "lease_token": lease_token,
         },
         headers={"X-API-Key": "test-agent-key"},
     )

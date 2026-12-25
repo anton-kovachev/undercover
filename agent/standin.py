@@ -8,9 +8,14 @@ payment.
 """
 
 import json
-from typing import Any, Literal
+import logging
+import os
+import secrets
+import uuid
+from contextlib import ExitStack
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
@@ -18,6 +23,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import BaseModel, Field
 
 from agent.api import BackendApi, backend_client
+from agent.claim_lease import maintain_claim_capability, maintain_claim_lease
 from agent.graph import run_durable
 
 STAND_IN_REASON = "Stand-in agent: the claim is approved for the amount claimed."
@@ -25,6 +31,7 @@ STAND_IN_SECTION = "Stand-in"
 
 app = FastAPI(title="UnderCover Stand-in Agent")
 received: list[dict[str, object]] = []
+logger = logging.getLogger(__name__)
 
 
 class RunRequest(BaseModel):
@@ -32,6 +39,7 @@ class RunRequest(BaseModel):
 
     claim_id: str = Field(min_length=1)
     thread_id: str = Field(min_length=1)
+    claim_lease_token: str = Field(min_length=1)
 
 
 class ResumeRequest(BaseModel):
@@ -42,6 +50,29 @@ class ResumeRequest(BaseModel):
     status: Literal["approved", "rejected"]
     handler_id: str = Field(min_length=1)
     rejection_note: str = ""
+
+
+class ClaimResumeRequest(BaseModel):
+    """A claim with a saved handler answer."""
+
+    claim_id: str = Field(min_length=1)
+
+
+@app.post("/invocations", operation_id="standin_invoke")
+def invoke(
+    payload: dict[str, Any], authorization: Annotated[str, Header()] = ""
+) -> dict[str, bool]:
+    """Provide the local AgentCore invocation contract for offline tests."""
+    expected = os.getenv("UNDERCOVER_API_KEY", "")
+    if not expected or not secrets.compare_digest(authorization, f"Bearer {expected}"):
+        raise HTTPException(401, "Bearer authentication is required")
+    if payload.get("operation") == "run":
+        run(RunRequest.model_validate(payload))
+    elif payload.get("operation") == "resume_claim":
+        resume_claim(ClaimResumeRequest.model_validate(payload))
+    else:
+        raise HTTPException(400, "Unsupported stand-in operation")
+    return {"accepted": True}
 
 
 def call(name: str, **args: Any) -> AIMessage:  # noqa: ANN401
@@ -145,8 +176,12 @@ def health() -> dict[str, str]:
 @app.post("/run", operation_id="standin_run")
 def run(request: RunRequest) -> dict[str, str]:
     """Start one claim's durable graph with the scripted stand-in model."""
-    received.append(request.model_dump())
-    return {"result": _run(request.claim_id, request.thread_id, None)}
+    received.append(request.model_dump(exclude={"claim_lease_token"}))
+    return {
+        "result": _run(
+            request.claim_id, request.thread_id, None, request.claim_lease_token
+        )
+    }
 
 
 @app.post("/resume", operation_id="standin_resume")
@@ -161,12 +196,55 @@ def resume(request: ResumeRequest) -> dict[str, str]:
     return {"result": _run(request.claim_id, request.thread_id, answer)}
 
 
-def _run(claim_id: str, thread_id: str, answer: dict[str, object] | None) -> str:
+@app.post("/resume-claim", operation_id="standin_resume_claim")
+def resume_claim(request: ClaimResumeRequest) -> dict[str, str]:
+    """Resume using the handler's answer stored in the backend."""
     client = backend_client()
     try:
-        api = BackendApi(client)
-        if answer is None:
-            api.start_claim(claim_id)
-        return run_durable(api, claim_id, thread_id, StandInModel(), answer)
+        claim = BackendApi(client).get_claim(request.claim_id)
     finally:
+        client.close()
+    answer: dict[str, object] = {
+        "status": claim["sign_off_status"],
+        "handler": claim["signed_off_by"],
+        "rejection_note": claim["sign_off_note"] or "",
+    }
+    return {"result": _run(request.claim_id, str(claim["thread_id"]), answer)}
+
+
+def _run(
+    claim_id: str,
+    thread_id: str,
+    answer: dict[str, object] | None,
+    claim_lease_token: str | None = None,
+) -> str:
+    client = backend_client()
+    resume_token = None
+    try:
+        api = BackendApi(client)
+        if answer is not None:
+            if answer.get("status") == "rejected":
+                resume_token = uuid.uuid4().hex
+            claim = (
+                api.take_sent_back_claim(claim_id, resume_token)
+                if resume_token
+                else api.take_signed_off_claim(claim_id)
+            )
+            claim_lease_token = str(claim["claim_lease_token"])
+        if not claim_lease_token:
+            raise RuntimeError("The claim capability is required")
+        api = api.for_claim(claim_id, claim_lease_token)
+        with ExitStack() as stack:
+            stack.enter_context(
+                maintain_claim_capability(api, claim_id, claim_lease_token)
+            )
+            if resume_token:
+                stack.enter_context(maintain_claim_lease(api, claim_id, resume_token))
+            return run_durable(api, claim_id, thread_id, StandInModel(), answer)
+    finally:
+        if claim_lease_token:
+            try:
+                BackendApi(client).release_claim_capability(claim_id, claim_lease_token)
+            except Exception:
+                logger.warning("Could not release claim capability for %s", claim_id)
         client.close()

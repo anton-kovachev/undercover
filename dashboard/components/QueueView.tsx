@@ -55,6 +55,7 @@ function DispatchControls({
   const hasResettableClaims = hasClaimStatus(claims, [
     "in_progress",
     "waiting_for_sign_off",
+    "sent_back",
     "decided",
     "error",
   ]);
@@ -145,7 +146,7 @@ function DispatchControls({
               ask(
                 {
                   title: "Start a dispatch?",
-                  message: `The agent will work through the waiting claims, ${String(concurrency)} at a time.`,
+                  message: `The agent will work through waiting and sent-back claims, ${String(concurrency)} at a time.`,
                   confirmLabel: "Start dispatch",
                 },
                 () => {

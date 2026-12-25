@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { OFFLINE_ENV } from "./e2e/offline-env";
 
 const STAND_IN_PORT = 8003;
 const BACKEND_PORT = 8101;
@@ -22,11 +23,9 @@ export default defineConfig({
       url: `http://127.0.0.1:${String(STAND_IN_PORT)}/health`,
       reuseExistingServer: false,
       env: {
+        ...OFFLINE_ENV,
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
-        DURABLE_CHECKPOINTER: "memory",
         UNDERCOVER_API_KEY: "test-agent-key",
-        LANGFUSE_PUBLIC_KEY: "",
-        LANGFUSE_SECRET_KEY: "",
       },
     },
     {
@@ -34,13 +33,11 @@ export default defineConfig({
       url: `http://127.0.0.1:${String(BACKEND_PORT)}/api/health`,
       reuseExistingServer: false,
       env: {
+        ...OFFLINE_ENV,
         DATABASE_PATH: ":memory:",
-        DATABASE_URL: "",
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         UNDERCOVER_AGENT: `http://127.0.0.1:${String(STAND_IN_PORT)}`,
         UNDERCOVER_API_KEY: "test-agent-key",
-        LANGFUSE_PUBLIC_KEY: "",
-        LANGFUSE_SECRET_KEY: "",
       },
     },
     {
@@ -48,6 +45,7 @@ export default defineConfig({
       url: `http://localhost:${String(DASHBOARD_PORT)}`,
       reuseExistingServer: false,
       env: {
+        ...OFFLINE_ENV,
         BACKEND_URL: `http://127.0.0.1:${String(BACKEND_PORT)}`,
         NEXT_DIST_DIR: ".next-e2e-durable",
       },

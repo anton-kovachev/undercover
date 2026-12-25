@@ -17,7 +17,7 @@ test("an approved sign-off dispatches without waiting, then pays within five sec
   const approved = Date.now();
   await page.getByRole("button", { name: "Approve and pay" }).click();
 
-  await expect(page.getByText("$3,800.00 paid")).toBeVisible({
+  await expect(page.getByText("$3,750.00 paid")).toBeVisible({
     timeout: 5000,
   });
   expect(Date.now() - approved).toBeLessThan(5000);
@@ -34,9 +34,9 @@ test("rejecting a sign-off sends the claim back for review, not payment", async 
 
   await page.getByLabel("Handler").selectOption({ label: "Dana Whitfield" });
   await page
-    .getByLabel("Rejection note")
+    .getByLabel(/Send-back note/)
     .fill("Please check the policy limit.");
-  await page.getByRole("button", { name: "Reject and review" }).click();
+  await page.getByRole("button", { name: "Send back for review" }).click();
 
   await expect(page.getByText("Please check the policy limit.")).toBeVisible();
 

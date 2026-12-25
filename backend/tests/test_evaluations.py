@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import invocation
 from backend.database import Database
 from backend.evaluations import EvaluationRepository
 from backend.main import create_app
@@ -50,7 +51,10 @@ def test_scoreboard_metrics_follow_hand_worked_rules() -> None:
     db.close()
 
 
-def test_evaluation_routes_create_and_list_without_queue_mutation(tmp_path) -> None:
+def test_evaluation_routes_create_and_list_without_queue_mutation(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(invocation, "invoke_agent", lambda _: {"accepted": True})
     settings = Settings(
         environment=Environment.LOCAL,
         database_path=str(tmp_path / "eval.db"),
@@ -64,11 +68,13 @@ def test_evaluation_routes_create_and_list_without_queue_mutation(tmp_path) -> N
     ) as client:
         before = client.get("/api/claims").json()
         response = client.post(
-            "/api/evaluations",
+            "/api/evaluations/run",
             json={"set_label": "held_out", "tiny": True, "concurrency": 5},
         )
         assert response.status_code == 200
-        evaluation = response.json()
+        evaluation = client.get(
+            f"/api/evaluations/{response.json()['evaluation_id']}"
+        ).json()
         assert len(evaluation["claims"]) == 5
         after = client.get("/api/claims").json()
         assert len(after) == len(before)

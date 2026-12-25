@@ -6,6 +6,7 @@ import os
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from typing import Any
 
 from backend.claims import now
@@ -18,6 +19,7 @@ from backend.models import (
     EvaluationMetric,
     EvaluationStatus,
 )
+from backend.work_coordination import WorkCoordinator, WorkLease
 from backend.workflow import CONFLICT, WorkflowError
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,7 @@ class EvaluationRepository:
         tiny: bool = False,
         configuration_version: int | None = None,
         round_id: str | None = None,
+        evaluation_id: str | None = None,
     ) -> Evaluation:
         """Create isolated copies for a labelled set, whole or just its tiny claims."""
         set_label, tiny = _normalise_set(set_label, tiny)
@@ -94,7 +97,7 @@ class EvaluationRepository:
         )
         if not rows:
             raise ValueError(f"Evaluation set {set_label!r} is empty")
-        evaluation_id = f"EVAL-{uuid.uuid4().hex[:8].upper()}"
+        evaluation_id = evaluation_id or f"EVAL-{uuid.uuid4().hex[:8].upper()}"
         timestamp = now()
         configured_model = os.getenv("MODEL_NAME")
         configuration = (
@@ -158,10 +161,18 @@ class EvaluationRepository:
     def start(self, evaluation_id: str) -> Evaluation:
         """Mark an evaluation as running."""
         timestamp = now()
-        self._db.execute(
-            "UPDATE evaluations SET status = ?, started_at = ? WHERE evaluation_id = ?",
-            (EvaluationStatus.RUNNING, timestamp, evaluation_id),
+        row = self._db.fetch_one(
+            "UPDATE evaluations SET status = ?, started_at = ? "
+            "WHERE evaluation_id = ? AND status = ? RETURNING evaluation_id",
+            (
+                EvaluationStatus.RUNNING,
+                timestamp,
+                evaluation_id,
+                EvaluationStatus.PLANNED,
+            ),
         )
+        if row is None and self.get(evaluation_id).status != EvaluationStatus.RUNNING:
+            raise WorkflowError(CONFLICT, f"Evaluation {evaluation_id} is not eligible")
         return self.get(evaluation_id)
 
     def record_result(  # noqa: PLR0913, PLR0917
@@ -230,8 +241,8 @@ class EvaluationRepository:
             float(timing["seconds"]) if timing else 0,
         )
 
-    def judge_claims(self, evaluation_id: str) -> None:
-        """Grade decided evaluation claims and persist judge measures."""
+    def _judge_rows(self, evaluation_id: str) -> list[tuple[Any, JudgeResult | None]]:
+        """Grade evaluation claims without holding a database transaction."""
         rows = self._db.fetch_all(
             "SELECT ec.*, es.handler_decision, es.handler_payout, "
             "es.handler_reason, es.handler_reference "
@@ -261,7 +272,11 @@ class EvaluationRepository:
                 return row, None
 
         with ThreadPoolExecutor(max_workers=min(25, max(1, len(rows)))) as pool:
-            judged_rows = list(pool.map(judge_row, rows))
+            return list(pool.map(judge_row, rows))
+
+    def _record_grades(
+        self, evaluation_id: str, judged_rows: list[tuple[Any, JudgeResult | None]]
+    ) -> None:
         for row, result in judged_rows:
             if row["agent_decision"] is None:
                 self._db.execute(
@@ -274,7 +289,13 @@ class EvaluationRepository:
                     evaluation_id, str(row["copy_claim_id"]), result
                 )
 
-    def complete(self, evaluation_id: str) -> Evaluation:
+    def judge_claims(self, evaluation_id: str) -> None:
+        """Grade decided evaluation claims and persist judge measures."""
+        self._record_grades(evaluation_id, self._judge_rows(evaluation_id))
+
+    def complete(
+        self, evaluation_id: str, lease: WorkLease | None = None
+    ) -> Evaluation:
         """Calculate and persist scoreboard measures for an evaluation."""
         evaluation = self.get(evaluation_id)
         if evaluation.status == EvaluationStatus.STOPPED:
@@ -291,7 +312,26 @@ class EvaluationRepository:
             (evaluation_id, evaluation_id),
         )
         metrics = self._metrics(rows)
-        self.judge_claims(evaluation_id)
+        judged_rows = self._judge_rows(evaluation_id)
+        transaction = self._db.transaction() if lease is not None else nullcontext()
+        with transaction:
+            if lease is not None:
+                WorkCoordinator(self._db).require_active(lease)
+                if self.get(evaluation_id).status != EvaluationStatus.RUNNING:
+                    raise WorkflowError(CONFLICT, "The evaluation is no longer running")
+            return self._finish_evaluation(
+                evaluation_id, rows, metrics, judged_rows, lease
+            )
+
+    def _finish_evaluation(
+        self,
+        evaluation_id: str,
+        rows: list[Any],
+        metrics: dict[str, float],
+        judged_rows: list[tuple[Any, JudgeResult | None]],
+        lease: WorkLease | None,
+    ) -> Evaluation:
+        self._record_grades(evaluation_id, judged_rows)
         judged = self._db.fetch_all(
             "SELECT grade, judge_cost FROM evaluation_claims "
             "WHERE evaluation_id = ? AND grade IS NOT NULL",
@@ -311,7 +351,7 @@ class EvaluationRepository:
             "decision_accuracy = ?, accuracy = ?, mistake_cost = ?, "
             "straight_through_rate = ?, model_cost_per_claim = ?, time_per_claim = ?, "
             "whole_run_time = ?, average_grade = ?, grade_coverage = ?, judge_cost = ? "
-            "WHERE evaluation_id = ?",
+            "WHERE evaluation_id = ? AND status IN ('planned', 'running')",
             (
                 EvaluationStatus.COMPLETED,
                 timestamp,
@@ -329,7 +369,10 @@ class EvaluationRepository:
                 evaluation_id,
             ),
         )
-        return self.get(evaluation_id)
+        result = self.get(evaluation_id)
+        if lease is not None and lease.kind == "evaluation":
+            WorkCoordinator(self._db).release(lease)
+        return result
 
     def stop(self, evaluation_id: str, reason: str) -> Evaluation:
         """Mark a running evaluation stopped before it finished; it gets no scores.
@@ -344,16 +387,25 @@ class EvaluationRepository:
             raise WorkflowError(
                 CONFLICT, f"Evaluation {evaluation_id} already completed"
             )
-        self._db.execute(
+        updated = self._db.fetch_one(
             "UPDATE evaluations SET status = ?, completed_at = ?, summary = ? "
-            "WHERE evaluation_id = ?",
+            "WHERE evaluation_id = ? AND status IN (?, ?) RETURNING evaluation_id",
             (
                 EvaluationStatus.STOPPED,
                 now(),
                 reason,
                 evaluation_id,
+                EvaluationStatus.PLANNED,
+                EvaluationStatus.RUNNING,
             ),
         )
+        if (
+            updated is None
+            and self.get(evaluation_id).status == EvaluationStatus.COMPLETED
+        ):
+            raise WorkflowError(
+                CONFLICT, f"Evaluation {evaluation_id} already completed"
+            )
         return self.get(evaluation_id)
 
     def list(self) -> list[Evaluation]:

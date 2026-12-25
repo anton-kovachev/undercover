@@ -81,6 +81,35 @@ it("shows a waiting claim in full and runs the agent", async () => {
   });
 });
 
+it("shows a sent-back decision and explains recovery by the next dispatch", async () => {
+  stubFetch({
+    ...reference,
+    "GET /api/claims/CLM-1003": {
+      ...fullClaim(signOffClaim),
+      status: "sent_back",
+      decision: null,
+      decision_history: [
+        {
+          review_id: "review-1",
+          decision: "approve",
+          payout: 1250,
+          reason: "Original decision",
+          policy_section: "Section 3",
+          handler_name: "Dana Whitfield",
+          note: "Check the hotel limit.",
+          created_at: "2026-03-01T10:00:00Z",
+        },
+      ],
+    },
+  });
+  render(<ClaimView claimId="CLM-1003" />);
+  expect(await screen.findByText("Sent back")).toBeDefined();
+  expect(screen.getByText(/next dispatch will pick it up/)).toBeDefined();
+  expect(screen.getByText(/Approved — \$1,250.00/)).toBeDefined();
+  expect(screen.getByText("Check the hotel limit.")).toBeDefined();
+  expect(screen.queryByText("Approve and pay")).toBeNull();
+});
+
 it("shows an unavailable name on an evaluation copy", async () => {
   const id = "EVAL-COPY-1";
   stubFetch({
@@ -273,11 +302,11 @@ it("rejects a sign-off with feedback for agent review", async () => {
     },
   });
   render(<ClaimView claimId="CLM-1003" />);
-  expect(await screen.findByText("Reject and review")).toBeDefined();
-  fireEvent.change(screen.getByLabelText("Rejection note"), {
+  expect(await screen.findByText("Send back for review")).toBeDefined();
+  fireEvent.change(screen.getByLabelText(/Send-back note/), {
     target: { value: "Please review the hotel limit." },
   });
-  fireEvent.click(screen.getByText("Reject and review"));
+  fireEvent.click(screen.getByText("Send back for review"));
   await waitFor(() => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/claims/CLM-1003/reject-sign-off",

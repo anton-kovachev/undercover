@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -10,6 +11,35 @@ from backend.database import Database
 from backend.main import create_app
 from backend.payout import load_plan_rules
 from backend.settings import Environment, Settings
+
+
+def pytest_configure() -> None:
+    """Keep test collection from loading a developer's .env file."""
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
+
+@pytest.fixture(autouse=True)
+def isolate_external_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests opt in explicitly to any external-service configuration."""
+    for name in (
+        "UNDERCOVER_AGENT_RUNTIME",
+        "UNDERCOVER_GATEWAY_URL",
+        "UNDERCOVER_CONTEXT",
+        "UNDERCOVER_MEMORY_BUCKET",
+        "UNDERCOVER_MEMORY_VECTOR_BUCKET",
+        "UNDERCOVER_MEMORY_INDEX",
+        "UNDERCOVER_MEMORY_ENDPOINT",
+        "UNDERCOVER_MEMORY_DIMENSION",
+        "UNDERCOVER_ITEM_MEMORY_INDEX",
+        "DATABASE_URL",
+        "MODEL_NAME",
+        "OPENROUTER_API_KEY",
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BACKEND_URL", "http://testserver")
+    monkeypatch.setenv("UNDERCOVER_AGENT", "http://agent.invalid")
 
 
 @pytest.fixture(scope="session", autouse=True)

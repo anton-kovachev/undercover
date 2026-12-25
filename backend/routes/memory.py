@@ -3,9 +3,22 @@
 from fastapi import APIRouter, HTTPException
 
 from backend.dependencies import AgentKeyDep, DatabaseDep
-from backend.memory import MemoryFailure, MemoryTask, MemoryTaskRepository
+from backend.memory import (
+    LegacyMemoryHead,
+    MemoryFailure,
+    MemoryTask,
+    MemoryTaskRepository,
+)
 
 router = APIRouter(prefix="/api/memory-tasks")
+
+
+@router.get("/current/{claim_id}", operation_id="current_memory_task")
+def current_memory_task(
+    claim_id: str, db: DatabaseDep, _: AgentKeyDep
+) -> MemoryTask | LegacyMemoryHead | None:
+    """Return only the current published generation for this claim."""
+    return MemoryTaskRepository(db).current(claim_id)
 
 
 @router.get("", operation_id="list_memory_tasks")

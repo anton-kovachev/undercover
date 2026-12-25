@@ -10,6 +10,7 @@ from agent.api import BackendApi
 from agent.item_memory import ItemMemory, ItemMemoryConfig
 from agent.item_tasks import save_pending_items
 from agent.memory import MemoryConfig
+from agent.tests.helpers import start_direct_claim
 from agent.tests.test_graph import GraphStub, decision_message
 from agent.tests.test_item_memory import ConditionalObjects, ItemVectors
 from agent.tests.test_memory import Embeddings
@@ -31,6 +32,11 @@ def screening(found: bool) -> BaseChatModel:
     return cast("BaseChatModel", ScreeningModelStub(checker))
 
 
+def bound_item_memory(memory: ItemMemory, api: BackendApi) -> ItemMemory:
+    memory.api = api
+    return memory
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -49,10 +55,14 @@ def test_items_are_saved_after_screening_before_each_decision(
     memory, objects, vectors = capture_stores
     claim_id, decision, payout = case
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim(claim_id)
+    api = start_direct_claim(api, claim_id)
     run = f"item-capture-{claim_id}-{decision}-{payout}"
     graph_module.run_durable(
         api,
@@ -75,10 +85,14 @@ def test_screened_out_or_unchecked_claims_do_not_queue_items(
 ) -> None:
     memory, objects, _ = capture_stores
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     graph_module.run_durable(
         api,
         "CLM-1001",
@@ -97,11 +111,15 @@ def test_failed_index_stays_pending_and_reconcile_recovers(
 ) -> None:
     memory, _, vectors = capture_stores
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     vectors.fail = True
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     graph_module.run_durable(
         api,
         "CLM-1001",
@@ -127,10 +145,14 @@ def test_screening_failure_never_queues_items(
 ) -> None:
     memory, objects, _ = capture_stores
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     failed = cast(
         "BaseChatModel",
         ScreeningModelStub(ScreeningStub([ValueError("bad output")] * 3)),
@@ -154,10 +176,14 @@ def test_model_failure_after_screening_still_saves_items(
 ) -> None:
     memory, objects, _ = capture_stores
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     with pytest.raises(RuntimeError, match="generator raised StopIteration"):
         graph_module.run_durable(
             api,
@@ -179,10 +205,14 @@ def test_screened_claim_without_items_creates_no_vectors(
     memory, objects, vectors = capture_stores
     db.execute("UPDATE claims SET items = '[]' WHERE claim_id = ?", ("CLM-1001",))
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
-    monkeypatch.setattr(graph_module, "memory_from_env", lambda: None)
-    monkeypatch.setattr(graph_module, "item_memory_from_env", lambda: memory)
+    monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: None)
+    monkeypatch.setattr(
+        graph_module,
+        "item_memory_from_env",
+        lambda api: bound_item_memory(memory, api),
+    )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     graph_module.run_durable(
         api,
         "CLM-1001",
@@ -200,10 +230,12 @@ def test_evaluation_graph_does_not_create_item_store(
 ) -> None:
     monkeypatch.setenv("DURABLE_CHECKPOINTER", "memory")
     monkeypatch.setattr(
-        graph_module, "item_memory_from_env", lambda: pytest.fail("evaluation memory")
+        graph_module,
+        "item_memory_from_env",
+        lambda _api: pytest.fail("evaluation memory"),
     )
     api = BackendApi(cast("httpx.Client", client))
-    api.start_claim("CLM-1001")
+    api = start_direct_claim(api, "CLM-1001")
     graph_module.run_durable(
         api,
         "CLM-1001",

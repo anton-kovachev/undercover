@@ -5,12 +5,19 @@ never be able to reach scores, evaluations or the improver's operations.
 """
 
 import os
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
-from agent.api import CLIENT_ERROR, SERVER_ERROR, BackendError
+from agent.api import (
+    CLIENT_ERROR,
+    SERVER_ERROR,
+    BackendError,
+    WorkLeaseLost,
+    WorkOwner,
+)
 
 JsonObject = dict[str, Any]
 
@@ -18,8 +25,20 @@ JsonObject = dict[str, Any]
 class ImproverApi:
     """Typed calls to the backend's improvement operations."""
 
-    def __init__(self, client: httpx.Client) -> None:
+    def __init__(
+        self,
+        client: httpx.Client,
+        owner: WorkOwner | None = None,
+        check_work: Callable[[], None] | None = None,
+        verify_work: Callable[[], None] | None = None,
+    ) -> None:
         self._client = client
+        self.owner = owner
+        self.check_work = check_work
+        self.verify_work = verify_work
+
+    def _owned(self, body: JsonObject) -> JsonObject:
+        return {**body, "lease_token": self.owner.lease_token} if self.owner else body
 
     def get_round(self, round_id: str) -> JsonObject:
         """Read a round's durable state."""
@@ -52,8 +71,12 @@ class ImproverApi:
 
     def stop_evaluation(self, evaluation_id: str, reason: str) -> JsonObject:
         """Mark an evaluation stopped."""
+        if self.owner is None or self.owner.kind != "round":
+            raise WorkLeaseLost("Round ownership is required to stop this evaluation")
         return self._request(
-            "POST", f"/api/evaluations/{evaluation_id}/stop", {"reason": reason}
+            "POST",
+            f"/api/evaluations/{evaluation_id}/agent-stop",
+            {"reason": reason, **self.owner.body()},
         )
 
     def round_evaluations(self, round_id: str) -> list[JsonObject]:
@@ -72,7 +95,7 @@ class ImproverApi:
         return self._request(
             "POST",
             f"/api/improvement/rounds/{quote(round_id)}/proposals/configuration",
-            body,
+            self._owned(body),
         )
 
     def propose_recipe(self, round_id: str, body: JsonObject) -> JsonObject:
@@ -80,7 +103,7 @@ class ImproverApi:
         return self._request(
             "POST",
             f"/api/improvement/rounds/{quote(round_id)}/proposals/recipe",
-            body,
+            self._owned(body),
         )
 
     def create_evaluation(
@@ -90,42 +113,54 @@ class ImproverApi:
         return self._request(
             "POST",
             f"/api/improvement/rounds/{quote(round_id)}/evaluations",
-            {
-                "set_label": set_label,
-                "tiny": tiny,
-                "concurrency": concurrency,
-                "configuration_version": version,
-            },
+            self._owned(
+                {
+                    "set_label": set_label,
+                    "tiny": tiny,
+                    "concurrency": concurrency,
+                    "configuration_version": version,
+                }
+            ),
         )
 
     def start_evaluation(self, evaluation_id: str) -> JsonObject:
         """Mark an evaluation as running."""
-        return self._request("POST", f"/api/evaluations/{evaluation_id}/start", {})
+        return self._request(
+            "POST",
+            f"/api/evaluations/{evaluation_id}/start",
+            self.owner.body() if self.owner else {},
+        )
 
     def set_progress(self, round_id: str, progress: str) -> JsonObject:
         """Say what the round is doing."""
         return self._request(
             "POST",
             f"/api/improvement/rounds/{quote(round_id)}/progress",
-            {"progress": progress},
+            self._owned({"progress": progress}),
         )
 
     def set_cost(self, round_id: str, cost: float) -> JsonObject:
         """Record the improver's own model cost so far."""
         return self._request(
-            "POST", f"/api/improvement/rounds/{quote(round_id)}/cost", {"cost": cost}
+            "POST",
+            f"/api/improvement/rounds/{quote(round_id)}/cost",
+            self._owned({"cost": cost}),
         )
 
     def conclude(self, round_id: str) -> JsonObject:
         """Apply the keep-or-roll-back rule."""
         return self._request(
-            "POST", f"/api/improvement/rounds/{quote(round_id)}/conclude", {}
+            "POST",
+            f"/api/improvement/rounds/{quote(round_id)}/conclude",
+            self.owner.body() if self.owner else {},
         )
 
     def finish(self, round_id: str) -> JsonObject:
         """Close the round."""
         return self._request(
-            "POST", f"/api/improvement/rounds/{quote(round_id)}/finish", {}
+            "POST",
+            f"/api/improvement/rounds/{quote(round_id)}/finish",
+            self.owner.body() if self.owner else {},
         )
 
     def fail(self, round_id: str, reason: str) -> JsonObject:
@@ -133,7 +168,17 @@ class ImproverApi:
         return self._request(
             "POST",
             f"/api/improvement/rounds/{quote(round_id)}/fail",
-            {"reason": reason},
+            self._owned({"reason": reason}),
+        )
+
+    def activate_review(self, proposal_id: str) -> JsonObject:
+        """Apply a saved review for the round that this worker owns."""
+        if self.owner is None or self.owner.kind != "round":
+            raise RuntimeError("Round ownership is required to activate a review.")
+        return self._request(
+            "POST",
+            f"/api/improvement/proposals/{quote(proposal_id)}/activate-review",
+            self.owner.body(),
         )
 
     def record_decision(
@@ -147,9 +192,13 @@ class ImproverApi:
         )
 
     def _request(self, method: str, path: str, body: JsonObject | None = None) -> Any:  # noqa: ANN401
+        if self.check_work is not None:
+            self.check_work()
         headers = {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
         response = self._client.request(method, path, json=body, headers=headers)
         if CLIENT_ERROR <= response.status_code < SERVER_ERROR:
+            if response.status_code == 409 and self.verify_work:  # noqa: PLR2004
+                self.verify_work()
             raise BackendError(response.status_code, str(response.json()["detail"]))
         response.raise_for_status()
         return response.json()

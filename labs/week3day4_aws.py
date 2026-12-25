@@ -8,6 +8,7 @@ tear_down deletes the AgentCore pieces by name, keeping the two functions.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import boto3
 import requests
+from dotenv import load_dotenv
 
 REPO = Path(__file__).resolve().parent.parent
 BUILD = REPO / "build"
@@ -33,7 +35,8 @@ MEMORY_NAME = "undercover_memory"
 PROJECT_TAG = {"project": "undercover"}
 LINUX = ["--python-platform", "x86_64-manylinux2014", "--python-version", "3.12", "--only-binary", ":all:"]
 
-session = boto3.Session()
+load_dotenv(REPO / ".env", override=True)
+session = boto3.Session(region_name=os.getenv("AWS_REGION") or "eu-north-1")
 region = session.region_name
 account = session.client("sts").get_caller_identity()["Account"]
 lambda_client = session.client("lambda")
@@ -543,7 +546,7 @@ def show_resources():
 
 def tear_down():
     """Delete the Gateway with its targets, the policy engine with its policies, the app's
-    key in AgentCore Identity, the Memory and the Gateway's role, keeping the two functions."""
+    key in AgentCore Identity and the Gateway's role, keeping the two functions and memory."""
     for summary in find_gateways():
         for target in find_targets(summary["gatewayId"]):
             agentcore.delete_gateway_target(gatewayIdentifier=summary["gatewayId"], targetId=target["targetId"])
@@ -565,10 +568,6 @@ def tear_down():
     for name in find_key_providers():
         agentcore.delete_api_key_credential_provider(name=name)
         print(f"Deleted credential provider {name}")
-
-    for memory in find_memories():
-        agentcore.delete_memory(memoryId=memory["id"])
-        print(f"Deleted memory {memory['id']}")
 
     if GATEWAY_ROLE_NAME in find_roles():
         delete_role(GATEWAY_ROLE_NAME)

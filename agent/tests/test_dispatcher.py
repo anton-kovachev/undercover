@@ -7,13 +7,15 @@ from typing import Any, cast
 from langchain_core.language_models import BaseChatModel
 
 from agent.api import BackendApi
-from agent.dispatcher import build_dispatcher
+from agent.dispatcher import build_dispatcher, run_dispatch
 
 
 class FakeApi:
     """Small backend stand-in for dispatcher tests."""
 
     def __init__(self) -> None:
+        self.claim_id: str | None = None
+        self.claim_lease_token: str | None = None
         self.claims = [
             {"claim_id": f"CLM-{index}", "status": "waiting", "thread_id": None}
             for index in range(5)
@@ -29,8 +31,30 @@ class FakeApi:
         for claim in self.claims:
             if claim["claim_id"] == claim_id:
                 claim["thread_id"] = f"{claim_id}-persisted"
-                return {"thread_id": claim["thread_id"]}
+                return {
+                    "thread_id": claim["thread_id"],
+                    "claim_lease_token": f"token-{claim_id}",
+                }
         raise AssertionError(f"unknown claim {claim_id}")
+
+    def for_claim(self, claim_id: str, token: str) -> Any:
+        class Bound:
+            claim_lease_token = token
+
+            def __init__(self) -> None:
+                self.claim_id = claim_id
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(parent, name)
+
+        parent = self
+        return Bound()
+
+    def heartbeat_claim_capability(self, claim_id: str, token: str) -> None:
+        del claim_id, token
+
+    def release_claim_capability(self, claim_id: str, token: str) -> None:
+        del claim_id, token
 
     def start_run_claim(self, run_id: str, claim_id: str) -> None:
         del run_id, claim_id
@@ -83,6 +107,33 @@ def test_dispatcher_respects_max_concurrency() -> None:
 
     assert maximum <= 2
     assert len(result["results"]) == 5
+
+
+def test_dispatcher_handles_twenty_five_claims_with_a_stub_worker() -> None:
+    fake = FakeApi()
+    fake.claims = [
+        {"claim_id": f"CLM-{index}", "status": "waiting", "thread_id": None}
+        for index in range(25)
+    ]
+    processed: list[str] = []
+    lock = threading.Lock()
+
+    def worker(_: BackendApi, claim_id: str, thread_id: str, model: object) -> str:
+        with lock:
+            processed.append(claim_id)
+        return "done"
+
+    graph = build_dispatcher(
+        cast(BackendApi, fake),
+        llm_factory=lambda: cast(BaseChatModel, object()),
+        worker=worker,
+    )
+    result = graph.invoke(
+        {"run_id": "RUN-25", "concurrency": 25, "claims": [], "results": []},
+        config={"max_concurrency": 25},
+    )
+    assert len(result["results"]) == 25
+    assert len(set(processed)) == 25
 
 
 def test_dispatcher_uses_the_thread_id_persisted_by_start_claim() -> None:
@@ -165,20 +216,78 @@ def test_repeated_model_failures_open_the_breaker_and_pause_the_run() -> None:
         del thread_id, model
         raise ValueError(f"{claim_id} could not be decided")
 
-    graph = build_dispatcher(
+    result = run_dispatch(
         cast(BackendApi, fake),
+        "RUN-1",
+        1,
         llm_factory=lambda: cast(BaseChatModel, object()),
         worker=failing,
-    )
-    graph.invoke(
-        {"run_id": "RUN-1", "concurrency": 1, "claims": [], "results": []},
-        config={"max_concurrency": 1},
     )
 
     assert fake.state == "open"
     assert fake.paused
     assert fake.activity == ["circuit_open"]
     assert len(fake.retries) == 2
+    assert any(
+        item["status"] == "deferred"
+        for item in cast(list[dict[str, str]], result["results"])
+    )
+
+
+def test_breaker_pause_waits_for_all_fanout_workers() -> None:
+    active, opened, finish, paused = (threading.Event() for _ in range(4))
+
+    class ConcurrentBreakerApi(BreakerApi):
+        def record_breaker_failure(self, category: str, reason: str) -> dict[str, Any]:
+            self.state = "open"
+            opened.set()
+            return {"state": self.state}
+
+        def pause_queue_run(self, run_id: str) -> dict[str, Any]:
+            paused.set()
+            return super().pause_queue_run(run_id)
+
+    fake = ConcurrentBreakerApi()
+    fake.claims = fake.claims[:2]
+    errors: list[Exception] = []
+    results: list[dict[str, object]] = []
+
+    def worker(_: BackendApi, claim_id: str, _thread_id: str, _model: object) -> str:
+        if claim_id == "CLM-0":
+            active.set()
+            assert finish.wait(5)
+            return "done"
+        assert active.wait(5)
+        raise ValueError("outage")
+
+    def run() -> None:
+        try:
+            results.append(
+                run_dispatch(
+                    cast(BackendApi, fake),
+                    "RUN-1",
+                    2,
+                    llm_factory=lambda: cast(BaseChatModel, object()),
+                    worker=worker,
+                )
+            )
+        except Exception as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    try:
+        thread.start()
+        assert opened.wait(5)
+        assert not paused.wait(0.1)
+    finally:
+        finish.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert not errors
+    assert paused.is_set()
+    assert {
+        item["status"] for item in cast(list[dict[str, str]], results[0]["results"])
+    } == {"completed", "failed"}
 
 
 def test_a_non_transient_failure_is_retried_once_in_the_same_dispatch() -> None:
@@ -248,15 +357,16 @@ def test_an_open_breaker_defers_claims_without_starting_them() -> None:
         started.append(claim_id)
         return "done"
 
-    graph = build_dispatcher(
+    result = run_dispatch(
         cast(BackendApi, fake),
+        "RUN-1",
+        2,
         llm_factory=lambda: cast(BaseChatModel, object()),
         worker=worker,
     )
-    result = graph.invoke(
-        {"run_id": "RUN-1", "concurrency": 2, "claims": [], "results": []},
-        config={"max_concurrency": 2},
-    )
 
     assert started == []
-    assert {item["status"] for item in result["results"]} == {"deferred"}
+    assert {
+        item["status"] for item in cast(list[dict[str, str]], result["results"])
+    } == {"deferred"}
+    assert fake.paused

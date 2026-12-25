@@ -1,6 +1,9 @@
+from backend.tests.claim_helpers import claim_token, start_claim
+
+
 def test_payout_operation_returns_calculation(client) -> None:
     policy = client.get("/api/policies/POL-2001").json()
-    client.post("/api/claims/CLM-1001/start")
+    assert start_claim(client, "CLM-1001").status_code == 200
     response = client.post(
         "/api/payout",
         json={
@@ -18,6 +21,7 @@ def test_payout_operation_returns_calculation(client) -> None:
                 }
             ],
             "paid_by_others": 0,
+            "claim_lease_token": claim_token(client, "CLM-1001"),
         },
     )
     assert response.status_code == 200
@@ -25,6 +29,7 @@ def test_payout_operation_returns_calculation(client) -> None:
 
 
 def test_payout_operation_rejects_unknown_claim(client) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
     response = client.post(
         "/api/payout",
         json={
@@ -33,6 +38,7 @@ def test_payout_operation_rejects_unknown_claim(client) -> None:
             "benefit": "baggage",
             "lines": [],
             "paid_by_others": 0,
+            "claim_lease_token": claim_token(client, "CLM-1001"),
         },
     )
     assert response.status_code == 404

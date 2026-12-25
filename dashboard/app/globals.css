@@ -667,7 +667,8 @@ td {
   color: var(--marigold-text);
 }
 
-.badge-waiting_for_sign_off {
+.badge-waiting_for_sign_off,
+.badge-sent_back {
   color: var(--coral-text);
 }
 

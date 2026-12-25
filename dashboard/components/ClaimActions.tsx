@@ -21,9 +21,8 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * The sign-off endpoint returns right away and, for a durable claim, finishes
- * the payment on a background task. Poll until the claim leaves "in_progress"
- * instead of assuming the immediate response is final.
+ * Current sign-off pays atomically. Keep polling if an older backend returns
+ * an in-progress claim.
  */
 async function pollUntilSignOffSettles(claimId: string): Promise<Claim> {
   let claim = await api.getClaim(claimId);
@@ -240,9 +239,12 @@ export function SignOffPanel({
         onChoose={setHandlerId}
       />
       <div className="signoff-field signoff-note">
-        <label htmlFor="signoff-note">Rejection note</label>
+        <label htmlFor="signoff-note">
+          Send-back note (required, up to 1,000 characters)
+        </label>
         <textarea
           id="signoff-note"
+          maxLength={1000}
           value={note}
           disabled={busy}
           onChange={(event) => {
@@ -266,7 +268,7 @@ export function SignOffPanel({
           type="button"
           disabled={busy || !chosen || !note.trim()}
         >
-          Reject and review
+          Send back for review
         </button>
       </div>
       {error && <p role="alert">{error}</p>}

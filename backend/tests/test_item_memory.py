@@ -1,23 +1,29 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from backend.database import Database
 from backend.item_memory import ItemMemoryRepository, screening_fingerprint
+from backend.tests.claim_helpers import claim_token, start_claim, start_evaluation_claim
 
 
 def queue(client: TestClient, claim_id: str) -> Response:
     claim = client.get(f"/api/claims/{claim_id}").json()
     return client.post(
         f"/api/item-memory-tasks/{claim_id}/queue",
-        json={"fingerprint": screening_fingerprint(claim)},
+        json={
+            "fingerprint": screening_fingerprint(claim),
+            "claim_lease_token": claim_token(client, claim_id),
+        },
     )
 
 
 def test_queue_is_idempotent_and_preserves_a_newer_revision(
     client: TestClient, db: Database
 ) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
     first = queue(client, "CLM-1001")
     assert first.status_code == 200
     snapshot = first.json()
@@ -44,6 +50,8 @@ def test_queue_is_idempotent_and_preserves_a_newer_revision(
 def test_empty_item_changes_are_queued_but_initially_empty_claims_are_not(
     client: TestClient, db: Database
 ) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
+    assert start_claim(client, "CLM-1002").status_code == 200
     db.execute("UPDATE claims SET items = '[]' WHERE claim_id = ?", ("CLM-1002",))
     assert queue(client, "CLM-1002").json() is None
     queue(client, "CLM-1001")
@@ -56,6 +64,7 @@ def test_empty_item_changes_are_queued_but_initially_empty_claims_are_not(
 def test_failed_task_remains_pending_and_reset_does_not_remove_it(
     client: TestClient, db: Database
 ) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
     task = queue(client, "CLM-1001").json()
     response = client.post(
         "/api/item-memory-tasks/CLM-1001/1/failed", json={"error": "unavailable"}
@@ -64,7 +73,6 @@ def test_failed_task_remains_pending_and_reset_does_not_remove_it(
     pending = ItemMemoryRepository(db).pending()
     assert pending[0].last_error == "unavailable"
     assert pending[0].attempts == 1
-    assert client.post("/api/claims/CLM-1001/start").status_code == 200
     assert client.post("/api/claims/CLM-1001/reset").status_code == 200
     saved = ItemMemoryRepository(db).get("CLM-1001")
     assert saved is not None
@@ -72,10 +80,14 @@ def test_failed_task_remains_pending_and_reset_does_not_remove_it(
 
 
 def test_unknown_claim_and_missing_agent_key_are_rejected(client: TestClient) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
     assert (
         client.post(
             "/api/item-memory-tasks/not-found/queue",
-            json={"fingerprint": "0" * 64},
+            json={
+                "fingerprint": "0" * 64,
+                "claim_lease_token": claim_token(client, "CLM-1001"),
+            },
         ).status_code
         == 404
     )
@@ -88,6 +100,7 @@ def test_unknown_claim_and_missing_agent_key_are_rejected(client: TestClient) ->
 def test_changed_claim_cannot_queue_the_previously_screened_snapshot(
     client: TestClient, db: Database
 ) -> None:
+    assert start_claim(client, "CLM-1001").status_code == 200
     claim = client.get("/api/claims/CLM-1001").json()
     fingerprint = screening_fingerprint(claim)
     db.execute(
@@ -95,23 +108,19 @@ def test_changed_claim_cannot_queue_the_previously_screened_snapshot(
         ("Changed after screening", "CLM-1001"),
     )
     response = client.post(
-        "/api/item-memory-tasks/CLM-1001/queue", json={"fingerprint": fingerprint}
+        "/api/item-memory-tasks/CLM-1001/queue",
+        json={
+            "fingerprint": fingerprint,
+            "claim_lease_token": claim_token(client, "CLM-1001"),
+        },
     )
     assert response.status_code == 409
     assert client.get("/api/item-memory-tasks").json() == []
 
 
-def test_evaluation_copy_cannot_be_queued(client: TestClient, db: Database) -> None:
-    db.execute(
-        "INSERT INTO evaluations "
-        "(evaluation_id, set_label, concurrency, model, reasoning_effort, "
-        "status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("EVAL-1", "evaluation", 1, "test-model", "low", "planned", "created"),
-    )
-    db.execute(
-        "INSERT INTO evaluation_claims "
-        "(evaluation_id, copy_claim_id, source_claim_id) VALUES (?, ?, ?)",
-        ("EVAL-1", "CLM-1002", "CLM-1001"),
-    )
-    assert queue(client, "CLM-1002").status_code == 404
+def test_evaluation_copy_cannot_be_queued(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claim_id = start_evaluation_claim(client, monkeypatch)
+    assert queue(client, claim_id).status_code == 404
     assert client.get("/api/item-memory-tasks").json() == []

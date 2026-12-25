@@ -35,19 +35,23 @@ def connection_options(options: str | None = None) -> str:
     return f"{options} {timeout}" if options else timeout
 
 
-_pools: dict[tuple[str, str | None], ConnectionPool[Any]] = {}
+_pools: dict[tuple[str, str | None, int | None], ConnectionPool[Any]] = {}
 
 
 def get_pool(
-    database_url: str, *, options: str | None = None, max_size: int = MAX_POOL_SIZE
+    database_url: str,
+    *,
+    options: str | None = None,
+    max_size: int = MAX_POOL_SIZE,
+    prepare_threshold: int | None = 0,
 ) -> ConnectionPool[Any]:
     """Return this process's bounded pool for `database_url`, opened on first use."""
-    key = (database_url, options)
+    key = (database_url, options, prepare_threshold)
     pool = _pools.get(key)
     if pool is None:
         kwargs: dict[str, Any] = {
             "autocommit": True,
-            "prepare_threshold": 0,
+            "prepare_threshold": prepare_threshold,
             "row_factory": dict_row,
             "options": connection_options(options),
             **CONNECTION_SETTINGS,

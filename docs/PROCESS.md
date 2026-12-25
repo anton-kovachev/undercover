@@ -6,7 +6,8 @@
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Playwright end-to-end tests
+- Isolated server, context and AgentCore Runtime package checks
+- Cypress component and Playwright end-to-end tests
 
 The end-to-end profile uses an in-memory SQLite database, the scripted agent,
 and a stand-in service configuration. It must not reach Supabase, Langfuse or
@@ -16,6 +17,19 @@ and cap the run at five claims.
 Lambda validation uses `npm run build`, `npm run check:server` and
 `npm run package:lambda`; the package command is Windows-safe and reports the
 zip size against Lambda's 50 MiB limit.
+
+`npm run check:runtime` builds the CDK code and tests the staged Runtime
+package and synthesized policies offline. These checks do not prove AWS
+permissions or index compatibility; live deployment and resource changes
+require the student's authorization.
+
+Before deploying the capability changes, quiesce existing workers and memory
+readers and resolve any uncertain work delivery. Coordinate the backend schema
+and API, Gateway payment target schema, and agent/Runtime versions as one
+rollout; do not run old and new workers or readers together. Memory publication
+fencing and compatibility with legacy memory remain under integration, so
+assess and verify any migration before turning readers back on. Gateway,
+S3 and S3 Vectors behavior has not been validated live on AWS.
 
 The pre-commit hook runs the format, lint, type and unit test checks on every commit.
 

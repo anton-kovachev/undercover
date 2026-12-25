@@ -5,22 +5,40 @@ from collections.abc import Callable
 
 import httpx
 
+from backend.invocation import invoke_agent
+
 AgentRunner = Callable[[str, str], None]
 ResumeRunner = Callable[[str, str, str, str, str], None]
 DispatchRunner = Callable[[int], dict[str, object]]
 ResumeDispatchRunner = Callable[[str, int], dict[str, object]]
 
 
-def run_real_agent(claim_id: str, thread_id: str) -> None:
+def run_real_agent(claim_id: str, thread_id: str, claim_lease_token: str) -> None:
     """Run the UnderCover Agent with the configured model."""
-    with httpx.Client(
-        base_url=os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002"),
-        timeout=30,
-    ) as client:
-        response = client.post(
-            "/run", json={"claim_id": claim_id, "thread_id": thread_id}
-        )
-        response.raise_for_status()
+    invoke_agent(
+        {
+            "operation": "run",
+            "claim_id": claim_id,
+            "thread_id": thread_id,
+            "claim_lease_token": claim_lease_token,
+        }
+    )
+
+
+def run_with_claim_capability(
+    runner: AgentRunner, claim_id: str, thread_id: str, token: str
+) -> None:
+    """Pass the capability to Runtime or a separately injected local runner."""
+    if runner is run_real_agent:
+        run_real_agent(claim_id, thread_id, token)
+        return
+    from agent.claim_context import ClaimContext, current_claim  # noqa: PLC0415
+
+    marker = current_claim.set(ClaimContext(claim_id, token))
+    try:
+        runner(claim_id, thread_id)
+    finally:
+        current_claim.reset(marker)
 
 
 def resume_durable_agent(
@@ -30,20 +48,8 @@ def resume_durable_agent(
     handler_id: str,
     note: str,
 ) -> None:
-    """Ask the standalone agent service to resume a saved claim thread."""
-    agent_url = os.getenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002")
-    with httpx.Client(base_url=agent_url, timeout=30) as client:
-        response = client.post(
-            "/resume",
-            json={
-                "claim_id": claim_id,
-                "thread_id": thread_id,
-                "status": status,
-                "handler_id": handler_id,
-                "rejection_note": note,
-            },
-        )
-        response.raise_for_status()
+    """Ask the AgentCore app to resume a saved claim thread."""
+    invoke_agent({"operation": "resume_claim", "claim_id": claim_id})
 
 
 def start_dispatch(concurrency: int) -> dict[str, object]:

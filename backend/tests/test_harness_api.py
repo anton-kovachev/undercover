@@ -4,24 +4,30 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 
 from agent.api import BackendApi
 from agent.queue import work_queue
+from backend import invocation
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
 from backend.database import Database
 from backend.harness import HarnessRepository
 from backend.seed import seed
 from backend.settings import DATA_DIR
+from backend.work_coordination import CoordinatedWork
 from backend.workflow import WorkflowError
 
 
 def start(client: TestClient, cap: int = 5) -> dict[str, object]:
-    """Start a capped queue run."""
-    response = client.post("/api/runs", json={"claim_cap": cap})
-    assert response.status_code == 200
-    return response.json()
+    """Create capped work as the backend does, including its lease."""
+    client.get("/api/claims")
+    db: Database = cast(Any, client.app).state.db
+    with db.transaction():
+        lease = CoordinatedWork(db).claim("dispatch", "RUN-TEST")
+        run = _harness(db).start_in_transaction("RUN-TEST", cap, 1)
+    return {**run.model_dump(mode="json"), "lease_token": lease.token}
 
 
 def test_a_capped_run_creates_only_its_todo_items(client: TestClient) -> None:
@@ -40,10 +46,10 @@ def test_a_capped_run_creates_only_its_todo_items(client: TestClient) -> None:
 def test_only_one_harness_run_can_be_active(client: TestClient) -> None:
     """Concurrent queue coordinators cannot select the same waiting work."""
     start(client)
-    response = client.post("/api/runs", json={"claim_cap": 1})
+    response = client.post("/api/dispatches", json={"concurrency": 1})
 
     assert response.status_code == 409
-    assert "already active" in response.json()["detail"]
+    assert "dispatch RUN-TEST is already running" in response.json()["detail"]
 
 
 def test_current_run_and_activity_are_persisted(client: TestClient) -> None:
@@ -58,6 +64,7 @@ def test_current_run_and_activity_are_persisted(client: TestClient) -> None:
             "source": "claim_worker",
             "kind": "tool_call",
             "message": "Read the claim.",
+            "lease_token": run["lease_token"],
         },
     )
 
@@ -70,11 +77,13 @@ def test_current_run_and_activity_are_persisted(client: TestClient) -> None:
 
 def test_run_can_pause_and_resume_from_its_saved_state(
     durable_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[tuple[str, int]] = []
-    app: Any = durable_client.app
-    app.state.resume_dispatch_runner = lambda run_id, concurrency: (
-        calls.append((run_id, concurrency)) or {}
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        invocation,
+        "invoke_agent",
+        lambda payload: calls.append(payload) or {"accepted": True},
     )
     run = start(durable_client, 1)
     run_id = str(run["run_id"])
@@ -82,18 +91,58 @@ def test_run_can_pause_and_resume_from_its_saved_state(
     paused = durable_client.post(f"/api/runs/{run_id}/pause")
     assert paused.status_code == 200
     assert paused.json()["status"] == "paused"
+    assert (
+        durable_client.post(
+            "/api/work/release",
+            json={
+                "kind": "dispatch",
+                "work_id": run_id,
+                "lease_token": run["lease_token"],
+            },
+        ).status_code
+        == 200
+    )
 
     resumed = durable_client.post(f"/api/runs/{run_id}/resume", json={"concurrency": 2})
     assert resumed.status_code == 200
     assert resumed.json()["status"] == "running"
-    assert calls == [(run_id, 2)]
+    assert calls[0]["operation"] == "work_run"
+    assert calls[0]["run_id"] == run_id
+    assert resumed.json()["concurrency"] == 2
+
+
+def test_agent_can_pause_only_its_current_run(client: TestClient) -> None:
+    run = start(client, 1)
+    run_id = str(run["run_id"])
+    owner = {"kind": "dispatch", "work_id": run_id, "lease_token": run["lease_token"]}
+    assert (
+        client.post(
+            f"/api/runs/{run_id}/agent-pause",
+            json=owner,
+            headers={"X-API-Key": ""},
+        ).status_code
+        == 401
+    )
+    rejected = client.post(
+        f"/api/runs/{run_id}/agent-pause", json={**owner, "lease_token": "wrong"}
+    )
+    assert rejected.status_code == 409
+    assert client.get(f"/api/runs/{run_id}").json()["status"] == "running"
+
+    paused = client.post(f"/api/runs/{run_id}/agent-pause", json=owner)
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert client.post("/api/work/heartbeat", json=owner).status_code == 409
 
 
 def test_cancel_stops_unfinished_run_todos(client: TestClient) -> None:
     run = start(client, 2)
     run_id = str(run["run_id"])
     todo = cast(list[dict[str, object]], run["todos"])[0]
-    client.post(f"/api/runs/{run_id}/claims/{todo['claim_id']}/start")
+    client.post(
+        f"/api/runs/{run_id}/claims/{todo['claim_id']}/start",
+        json={"kind": "dispatch", "work_id": run_id, "lease_token": run["lease_token"]},
+    )
 
     response = client.post(f"/api/runs/{run_id}/cancel")
 
@@ -108,14 +157,14 @@ def test_invalid_or_excessive_caps_are_rejected(client: TestClient) -> None:
     """The trial cap must be positive and cannot exceed the available queue."""
     assert client.post("/api/runs", json={"claim_cap": 0}).status_code == 422
     response = client.post("/api/runs", json={"claim_cap": 27})
-    assert response.status_code == 422
-    assert "cannot exceed" in response.json()["detail"]
+    assert response.status_code == 409
+    assert "through the backend" in response.json()["detail"]
 
 
-def test_queue_coordinator_uses_a_fresh_worker_for_each_claim(
+def test_legacy_queue_coordinator_cannot_create_uncoordinated_work(
     client: TestClient,
 ) -> None:
-    """A capped queue completes every selected claim through the API."""
+    """The old agent-owned start is refused instead of bypassing coordination."""
     workers: list[str] = []
 
     def worker(api: BackendApi, claim_id: str, _: str, model: BaseChatModel) -> str:
@@ -130,18 +179,14 @@ def test_queue_coordinator_uses_a_fresh_worker_for_each_claim(
         )
         return "Declined."
 
-    summary = work_queue(
-        2,
-        llm_factory=lambda: cast(BaseChatModel, object()),
-        worker=worker,
-        client=cast("httpx.Client", client),
-    )
-
-    assert summary == "Worked 2 claims. 0 claims were returned to the queue for retry."
-    assert len(workers) == 2
-    run = client.get("/api/runs/current").json()
-    assert run["status"] == "completed"
-    assert {todo["status"] for todo in run["todos"]} == {"done"}
+    with pytest.raises(ValueError, match="overrides are not supported"):
+        work_queue(
+            2,
+            llm_factory=lambda: cast(BaseChatModel, object()),
+            worker=worker,
+            client=cast("httpx.Client", client),
+        )
+    assert not workers
 
 
 def test_a_run_records_the_configuration_version_it_started_with(

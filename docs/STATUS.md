@@ -1,5 +1,69 @@
 # Status
 
+AWS Gateway and memory clients default to `eu-north-1`; set `AWS_REGION` to
+use another region consistently. Changing the setting does not move existing
+AWS resources. Restart running agent processes and notebook kernels after changing it.
+The Day 4 Runtime lab writes non-secret agent settings to `agentcore/.env.local`
+for CDK to forward. The Runtime entrypoint and scoped S3 memory grants are under
+offline integration; live deployment remains unverified. Langfuse credentials
+are not forwarded by that lab.
+
+## Runtime plan (in progress)
+
+The local agent service can accept a claim ID for a saved sign-off resume,
+check for an interrupt and read the handler's answer from the backend. A paid,
+interrupted graph now continues to its pending summary-memory task without
+paying again. A failed post-sign-off dispatch leaves the payment intact and
+logs a warning; the summary remains pending until a successful resume or
+reconciliation. Evaluation approvals end without waiting for sign-off or
+making a payment. Focused offline graph, service, workflow and item-capture
+tests pass, as does the durable rejection Playwright scenario. The Runtime
+package, its scoped IAM synthesis, and a local health check using an in-memory
+checkpointer pass offline. Send-back now
+retains decision history and a required note, clears the proposal, and leases
+claims for resumption or stale recovery by a dispatch. Pending summary tasks
+are withheld until a decline is final or an approval is paid, and replaced if
+the decision is sent back.
+The dashboard shows sent-back decisions and stopped-work reasons. The
+AgentCore entrypoint, invocation transport and database-backed global work
+leases are implemented. An earlier isolated reproduction accepted a stale
+worker's decision after another worker took over; per-claim capabilities now
+reject stale decisions and payments in SQLite and PostgreSQL tests. Integration
+and live verification remain in progress. A persisted review lock now prevents
+sign-off or send-back until the agent has saved its interrupt; a premature
+review receives 409 and can be retried. If a worker stops before acknowledging
+the checkpoint, the lock remains and an operator can restart that claim through
+`POST /api/claims/{id}/run` or `uv run -m agent.worker <claim-id>` after its
+previous ownership is released or expires. The restarted worker uses the
+saved thread. A retry may incur model charges if it has to continue the graph.
+PostgreSQL tests cover interruption both before and after checkpoint saving.
+Existing awaiting-review claims made before this lock was introduced need
+their saved interrupts checked during a quiesced rollout; they are not
+automatically locked by the migration. In-memory checkpoints do not have the
+PostgreSQL ownership fence. Existing item snapshots without a
+matching persisted screening fingerprint are withheld until screened again;
+preserving all previously searchable item memories therefore remains unmet.
+Gateway payment uses a changed contract that needs a coordinated Gateway target
+update and verification.
+The regular demo dispatcher completed a 25-claim scripted run offline.
+Ten PostgreSQL integration tests, including concurrent work acquisition,
+sign-off versus send-back, and stale decision/payment rejection, passed against
+a disposable local PostgreSQL 16 container. Nine checkpoint and memory-fencing
+tests also passed, including their PostgreSQL cases. Live AWS checks have not been run.
+Do not deploy the partial Runtime build.
+
+The full `npm run check` passed before the direct-recovery and review-lock fixes:
+490 Python tests passed (12 skipped), as did TypeScript, isolated package
+checks, eight Cypress tests, 23 Playwright tests and two durable Playwright
+tests. After the direct-recovery fix, Ruff, Pyright, 85 focused Python tests
+and five relevant Playwright tests passed. Direct recovery reuses the saved thread and
+refuses recovery when no thread is available. The payout assertions check
+the net amounts after deductibles.
+After the review-lock fix, `npm run check:python` passed with 496 tests and
+15 skips, all 13 disposable PostgreSQL integration tests passed,
+`npm run check:runtime` passed, and both durable Playwright tests passed.
+No AWS resources were created or changed.
+
 ## Claimed-item memory plan
 
 The separate item store and a durable post-screening item outbox are implemented
@@ -78,11 +142,10 @@ and any live Gateway/AWS/SageMaker check.
 
 ## Week 3 S3 memory replacement
 
-The S3 memory replacement is in progress, not deployed. A standalone lab
-prototype and offline tests exist, and the Day 3-5 product briefs describe
-the intended S3-based memory. `labs/week3day3.ipynb` uses it; the other notebooks
-still use AgentCore Memory, and the and the later Runtime and Copilot builds are not present
-to integrate with. See `docs/MEMORY_S3.md` for limitations and remaining work.
+The S3 memory replacement is implemented and tested offline, but has not been
+verified on live AWS. Both the Day 3 lab and the Day 4 Runtime lab describe
+the S3-based stores. See `docs/MEMORY_S3.md` for limitations and remaining
+work.
 
 ## Secure plan
 
@@ -99,8 +162,8 @@ authentication uses `SUPABASE_URL`, falling back to
 The pilot plan (`docs/PLAN.md`) is done: all six phases.
 
 - `backend/`: FastAPI with PostgreSQL/Supabase from `DATABASE_URL`, seeded from `data/` at startup. Agent requests require `UNDERCOVER_API_KEY`; reads accept the key or a signed-in handler. A payout over $1,000 puts the claim in `waiting_for_sign_off`, and handler sign-off records payment atomically. `settings.py` picks local, development or production from `APP_ENV`; application startup fails if `DATABASE_URL` is absent`
-- `backend` also has `run_agent` (`POST /api/claims/{id}/run`, runs the agent in the background) and `get_approval_limit`. `backend/demo_app.py` runs the same app with a scripted agent, for use without an API key (`npm run dev:demo`), and with `agent/demo.py`'s `demo_dispatch_runner`/`demo_resume_dispatch_runner` running a real bounded dispatch in-process with the stand-in model, so `/api/dispatches` works end to end without an agent service or a model key.
-- `agent/`: the CLI queue coordinator (`agent/queue.py`) is plain Python orchestration with no model of its own; it gives each claim a fresh worker that runs through `run_durable`'s LangGraph (both `agent/queue.py` and `agent/worker.py` always use the durable path now), defaulting to `deepseek/deepseek-v4.1-flash` unless `MODEL_NAME` is set. The agent reads policy wording and the claims manual only through `search_knowledge`/`get_knowledge_section`, not a whole-document read, and each section read is recorded against the claim with `record_claim_source`. `run_durable` uses the hand-written LangGraph with checkpointed sign-off interrupts, rejection feedback and a separate payment node, and a single Langfuse trace spans a claim's first run, its sign-off interrupt and its resume. The service is `uv run -m agent --service` on port 8002. Instructions come from the backend. `uv run -m agent.worker` decides every waiting claim, or one claim given as an argument. The model-free dispatcher (`agent/dispatcher.py`) is available at the agent service `/dispatch` endpoint and accepts concurrency from 1 to 25 (default 3); it never makes claim decisions itself, picks its model from the current configuration version, and dispatches persist through the existing harness run records. Model usage and active claim timing are recorded in PostgreSQL/SQLite-compatible `model_usage` and `claim_timing` tables. `agent/standin.py` is a deterministic, no-LLM stand-in agent service (`/health`, `/run`, `/resume`) used only by the durable e2e suite, always approving the claimed amount and resubmitting its decision after a rejection rather than paying.
+- `backend` also has `run_agent` (`POST /api/claims/{id}/run`) and `get_approval_limit`. `backend/demo_app.py` supplies scripted individual-claim and backend-owned dispatch workers without a model provider.
+- `agent/`: individual claims use the checkpointed LangGraph in `agent/graph.py`, with policy and manual lookups through the context layer and traceable source reads. The AgentCore-compatible app is served locally on port 8080 by `npm run dev:agent`. The backend creates dispatches and sends their IDs and lease tokens to the app. The command-line queue uses backend-owned dispatches; when handler authentication is enabled it needs a signed-in handler's access token in `UNDERCOVER_HANDLER_ACCESS_TOKEN`. `agent/standin.py` supplies a deterministic, no-model claim agent for durable browser tests.
 - `dashboard/`: Next.js (App Router, TypeScript), brand fonts and colors, light and dark mode. When Supabase browser variables are configured, `AuthGate` requires a session, `AuthPanel` signs handlers in with email and password, `lib/api.ts` sends the bearer token, and `UserMenu` signs out. The dedicated `/login` page shows the handler login or a clear configuration message; the client accepts `NEXT_PUBLIC_SUPABASE_*` and the lab-compatible `VITE_SUPABASE_*` names. Pages: the claims queue (`/`, status filter and counts, plus approved, declined and referred pie charts grouped by policy wording category; hover a slice for its exact percentage), a claim (`/claims/{id}`: story, items, documents, policy, history, decision, sign-off and payment, live agent activity that polls while the agent works, the policy wording and claims manual sections the agent explicitly read, a Run agent button on waiting claims, and Sign off and pay with a handler picker on claims waiting for sign-off), the read-only agent instructions (`/instructions`), the scoreboard (`/scoreboard`), configuration (`/configuration`), settings (`/settings`) and improvement rounds (`/improvement`: durable round status, history, start/stop controls and proposal approval or rejection). The current-run panel also shows a persisted run activity feed covering coordinator and claim-worker events. `lib/api.ts` is the typed API client
 - The swarm evaluation slice now seeds held-out answer keys into dedicated
   tables, creates isolated evaluation claim copies with new IDs, excludes those
@@ -129,9 +192,9 @@ The pilot plan (`docs/PLAN.md`) is done: all six phases.
 - Failed claims can be retried in bulk from the queue with a bounded concurrent dispatch. Individual retry still starts only the selected claim's durable graph, and failed claim detail pages show the persisted, handler-appropriate failure description.
 - A persisted circuit breaker (`circuit_breakers` table, `GET /api/breakers`) tracks consecutive retryable failures of the backend and the model provider. After 3 it opens, the dispatcher pauses the run and logs a `circuit_open` activity, and the current-run panel explains the pause in plain language. After a 60-second cooldown a resume lets exactly one probe claim through; success closes the breaker and failure reopens it. Each run also records the `configuration_version` in force when it started.
 - Queue runs can be paused, resumed from each claim's saved LangGraph checkpoint, or cancelled from the current-run panel. Pausing preserves unfinished claims and checkpoints; cancellation marks unfinished run items as cancelled without deleting claim state.
-- Available automatic work (`GET /api/claims/available`) only ever lists claims that are `waiting`, so a claim already being worked cannot be picked up a second time. A run cannot be completed while it still has unprocessed (`to_do`) or in-progress claims, and `HarnessRepository`'s retry backoff and automatic-failure threshold take an injectable clock/config for deterministic tests.
+- Available automatic work (`GET /api/claims/available`) includes waiting and sent-back claims, plus sent-back work whose lease is stale. Freshly leased claims are excluded. A run cannot be completed while it still has unprocessed (`to_do`) or in-progress claims, and `HarnessRepository`'s retry backoff and automatic-failure threshold take an injectable clock/config for deterministic tests.
 - Active, decided and errored live claims can be reset individually from their detail page or globally from the queue with `POST /api/claims/{claim_id}/reset` and `POST /api/claims/reset` using `{"claim_ids": []}` for all eligible claims. Reset clears decisions, payments, events, harness records, usage, timing, recovery metadata and durable checkpoints, then returns claims to `waiting`; evaluation copies and already-waiting claims cannot be reset.
-- `e2e/`: Playwright tests (`claims.spec.ts`) against the real dashboard and the demo-mode backend on ports 3100 and 8100 with an in-memory database: the queue and filter, running the agent, a payout over the limit blocked then signed off, the instructions page and light and dark mode. `dispatch.spec.ts` starts a real bounded dispatch from the dashboard against the in-process stand-in dispatcher and confirms claims within the sign-off limit are decided and the run completes. `scoreboard.spec.ts` covers the evaluation-start dialog plus (route-mocked) stopping a running evaluation and a completed evaluation's scoreboard row. Cypress component tests live next to the components (`*.cy.tsx`)
+- `e2e/`: Playwright tests use the dashboard and an in-memory demo backend on ports 3100 and 8100. A test-only adapter accepts backend-owned work and uses the scripted model; fixtures exercise the lease-protected APIs. Cypress component tests live next to the components (`*.cy.tsx`).
 - `e2e-durable/`: a second Playwright suite (`durable.spec.ts`, `npm run e2e:durable`, `playwright.durable.config.ts`) against the dashboard (port 3101), a durable backend (`backend/demo_durable_app.py`, port 8101) and the stand-in agent service (port 8003): an approved sign-off dispatches without blocking the request and pays within five seconds, and a rejected sign-off sends the claim back to waiting for sign-off rather than paying it.
 - `README.md` documents the project with setup and run instructions for Windows and Mac
 
@@ -149,8 +212,7 @@ Durable state implementation now includes:
   instead of each opening its own raw connection.
 - `agent/graph.py` provides the synchronous LangGraph claim graph with an
   interrupt for handler sign-off, rejection feedback, and a separate payment
-  node. `agent --service` exposes the service on port 8002; `npm run dev`
-  starts it beside the backend and dashboard.
+  node. `npm run dev` starts the AgentCore-compatible local app on port 8080.
 - Langfuse tracing is optional and disabled when its keys are absent. The
   Playwright environment explicitly disables external database, tracing and
   agent-service access.
@@ -158,10 +220,10 @@ Durable state implementation now includes:
   proposed payout for re-review, and polls the claim after a sign-off action
   until it reaches a final state rather than assuming the immediate response
   is final.
-- If dispatching a resume to the agent service fails after a handler signs off
-  or rejects a payout, the claim is marked `error` with a durable, retryable
-  event instead of the sign-off being silently lost; it shows up like any
-  other failed claim and can be retried from the queue or its detail page.
+- If dispatching a resume fails after a handler signs off or sends a decision
+  back, the committed claim remains unchanged and a warning is logged. A
+  sent-back claim is eligible for a later dispatch; a signed-off summary may
+  need reconciliation if the resume never arrives.
 - An opt-in PostgreSQL integration test
   (`backend/tests/test_postgres_integration.py`) seeds, checkpoints and reads
   back through a real schema when `POSTGRES_INTEGRATION_TEST_URL` is set to a
@@ -173,10 +235,10 @@ How to run it (Node 26 is required, see `.nvmrc`; run `uv sync` and `npm install
 
 - Local/development/production: set `DATABASE_URL` to a PostgreSQL/Supabase database, then use `npm run dev`, `npm run dev:development` or `npm start`. The backend and LangGraph checkpoint saver share the `undercover` schema.
 - Local with the scripted agent and no API key: `npm run dev:demo` uses an isolated in-memory SQLite fixture for the demo only.
-- Agent on the command line: `uv run -m agent.worker CLM-1001`, or `uv run -m agent.worker` for every waiting claim
+- Agent on the command line: `uv run -m agent.worker CLM-1001`, or `uv run -m agent.worker` for an initial snapshot of the eligible queue in backend-owned batches of up to 25. Use `--cap 5` (or another positive cap) for a bounded queue run; caps over 25 use successive batches. With handler authentication enabled, set `UNDERCOVER_HANDLER_ACCESS_TOKEN` to a signed-in handler's access token.
 - Everything checked: `npm run check` (includes `npm run e2e:durable`)
 
-Implementation notes: the payout is capped by the amount claimed, not by per-category plan limits (the agent works the plan limits out from the wording). PostgreSQL is the application runtime database; the `undercover` schema contains the application tables and LangGraph checkpoint tables. A claim's attempt and thread are persisted before execution, graph checkpoints use `durability="sync"`, and the worker resumes saved `waiting`/`in_progress` threads after a restart. Durable sign-off keeps the claim in progress while the saved approval is dispatched to the agent; the legacy direct payment route remains compatible for local tests. Starting a claim that is already in progress is allowed, so a stuck claim can be run again. A missing `DATABASE_URL` fails application startup rather than creating a local database file.
+Implementation notes: the payout is capped by the amount claimed, not by per-category plan limits (the agent works the plan limits out from the wording). PostgreSQL is the application runtime database; the `undercover` schema contains the application tables and LangGraph checkpoint tables. Graph checkpoints use `durability="sync"`. Sign-off commits the payment before dispatching the saved graph's continuation; a failed dispatch does not undo that payment. A missing `DATABASE_URL` fails application startup rather than creating a local database file.
 
 Improvement state implementation now includes:
 

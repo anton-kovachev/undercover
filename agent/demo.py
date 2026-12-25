@@ -1,6 +1,8 @@
 """A scripted model, so the product runs end to end without an API key."""
 
 import json
+import logging
+from threading import Thread
 from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -8,11 +10,14 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from agent.api import BackendApi, backend_client
+from agent.api import BackendApi, WorkOwner, backend_client
 from agent.dispatcher import dispatch, run_dispatch
-from agent.main import run
+from agent.main import run, run_with_api
+from agent.service import fail_work, maintain_work, prepare_owned_run
 from agent.standin import StandInModel, calculate_call, calculated_payout
+from backend.invocation import AgentDeliveryError, AgentRefusal
 
+logger = logging.getLogger(__name__)
 DEMO_REASON = "Demo agent: the claim is approved for the amount claimed."
 DEMO_SECTION = "Demo"
 CALCULATE_STEP = 1
@@ -80,6 +85,52 @@ def claimed_amount(messages: list[BaseMessage]) -> float:
 def demo_runner(claim_id: str, thread_id: str) -> None:
     """Run the agent on a claim with the scripted model."""
     run(claim_id, thread_id, DemoModel())
+
+
+def invoke_demo(payload: dict[str, object]) -> dict[str, Any]:
+    """Accept an owned demo dispatch without contacting a model provider."""
+    run_id, token = payload.get("run_id"), payload.get("lease_token")
+    if (
+        payload.get("operation") != "work_run"
+        or not isinstance(run_id, str)
+        or not run_id.startswith("RUN-")
+        or not isinstance(token, str)
+    ):
+        raise AgentRefusal("The demo agent only supports claim dispatches")
+    try:
+        owner = prepare_owned_run(run_id, token)
+    except Exception as error:
+        raise AgentDeliveryError("The demo agent could not take the run") from error
+    Thread(target=_work_demo_dispatch, args=(owner,), daemon=True).start()
+    return {"accepted": True}
+
+
+def _work_demo_dispatch(owner: WorkOwner) -> None:
+    try:
+        with maintain_work(owner) as (check, verify):
+            client = backend_client()
+            try:
+                api = BackendApi(
+                    client, owner=owner, check_work=check, verify_work=verify
+                )
+                run_info = api.get_queue_run(owner.work_id)
+                run_dispatch(
+                    api,
+                    owner.work_id,
+                    int(run_info["concurrency"]),
+                    llm_factory=DemoModel,
+                    worker=lambda api, claim, thread, llm: run_with_api(
+                        api, claim, thread, llm, 0
+                    ),
+                )
+            finally:
+                client.close()
+    except Exception:
+        logger.exception("The demo dispatch failed")
+        try:
+            fail_work(owner, "The demo dispatch failed")
+        except Exception:
+            logger.exception("Could not stop the demo dispatch")
 
 
 def demo_dispatch_runner(concurrency: int) -> dict[str, object]:

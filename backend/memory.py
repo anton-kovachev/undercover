@@ -2,6 +2,7 @@
 
 import json
 import os
+import uuid
 from typing import Any
 
 from pydantic import BaseModel
@@ -33,6 +34,15 @@ class MemoryFailure(BaseModel):
     error: str
 
 
+class LegacyMemoryHead(BaseModel):
+    """Authoritative claim fields for validating an older untracked summary."""
+
+    task_id: None = None
+    claim_id: str
+    customer_id: str
+    payload: dict[str, Any]
+
+
 def memory_enabled() -> bool:
     """Memory is on when its bucket is configured."""
     return bool(os.getenv("UNDERCOVER_MEMORY_BUCKET"))
@@ -45,7 +55,7 @@ class MemoryTaskRepository:
         self._db = db
 
     def queue(self, claim: dict[str, Any]) -> None:
-        """Queue one task per claim; a repeat leaves the first in place."""
+        """Queue one uniquely identified generation; repeats leave it in place."""
         payload = {field: claim.get(field) for field in SAFE_FIELDS}
         payload["claim_id"] = claim["claim_id"]
         stamp = now()
@@ -54,7 +64,7 @@ class MemoryTaskRepository:
             "status, payload, attempts, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
             (
-                f"MEM-{claim['claim_id']}",
+                f"MEM-{uuid.uuid4().hex}",
                 claim["claim_id"],
                 claim["customer_id"],
                 PENDING,
@@ -65,27 +75,97 @@ class MemoryTaskRepository:
         )
 
     def pending(self) -> list[MemoryTask]:
-        """Return the oldest pending tasks, a bounded batch."""
+        """Return pending tasks whose decisions are no longer awaiting review."""
         rows = self._db.fetch_all(
-            "SELECT * FROM memory_tasks WHERE status = ? ORDER BY created_at, task_id "
+            "SELECT memory_tasks.* FROM memory_tasks JOIN claims "
+            "ON claims.claim_id = memory_tasks.claim_id "
+            "WHERE memory_tasks.status = ? "
+            "AND claims.status = 'decided' "
+            "AND (claims.decision = 'decline' OR "
+            "(claims.decision = 'approve' AND claims.paid_amount IS NOT NULL)) "
+            "ORDER BY memory_tasks.created_at, memory_tasks.task_id "
             "LIMIT ?",
             (PENDING, BATCH),
         )
         return [self._task(row) for row in rows]
 
     def finish(self, task_id: str, error: str | None) -> bool:
-        """Mark a task done, or keep it pending with the error that stopped it."""
-        cursor_rows = self._db.fetch_one(
-            "SELECT 1 FROM memory_tasks WHERE task_id = ?", (task_id,)
+        """Publish only a still-current eligible generation."""
+        from backend.work_coordination import WorkCoordinator  # noqa: PLC0415
+
+        with self._db.transaction():
+            WorkCoordinator(self._db).lock()
+            task = self._db.fetch_one(
+                "SELECT claim_id FROM memory_tasks WHERE task_id = ?", (task_id,)
+            )
+            if task is None:
+                return False
+            claim_id = str(task["claim_id"])
+            self._db.fetch_one(
+                "UPDATE claims SET status = status WHERE claim_id = ? "
+                "RETURNING claim_id",
+                (claim_id,),
+            )
+            current = self._current(claim_id)
+            if current is None or current.task_id != task_id:
+                return False
+            if error and current.status == DONE:
+                return False
+            self._db.execute(
+                "UPDATE memory_tasks SET status = ?, last_error = ?, "
+                "attempts = attempts + 1, updated_at = ? WHERE task_id = ?",
+                (PENDING if error else DONE, error, now(), task_id),
+            )
+            return True
+
+    def current(self, claim_id: str) -> MemoryTask | LegacyMemoryHead | None:
+        """Return the current publication or a verifiable legacy claim."""
+        task = self._current(claim_id)
+        if task is not None:
+            return task if task.status == DONE else None
+        row = self._db.fetch_one(
+            "SELECT c.* FROM claims c WHERE c.claim_id = ? AND c.status = 'decided' "
+            "AND (c.decision = 'decline' OR "
+            "(c.decision = 'approve' AND c.paid_amount IS NOT NULL)) "
+            "AND NOT EXISTS (SELECT 1 FROM memory_tasks m "
+            "WHERE m.claim_id = c.claim_id) "
+            "AND NOT EXISTS (SELECT 1 FROM evaluation_claims e "
+            "WHERE e.copy_claim_id = c.claim_id)",
+            (claim_id,),
         )
-        if cursor_rows is None:
-            return False
-        self._db.execute(
-            "UPDATE memory_tasks SET status = ?, last_error = ?, "
-            "attempts = attempts + 1, updated_at = ? WHERE task_id = ?",
-            (PENDING if error else DONE, error, now(), task_id),
+        if row is None:
+            return None
+        payload = {field: row[field] for field in SAFE_FIELDS}
+        payload["claim_id"] = claim_id
+        return LegacyMemoryHead(
+            claim_id=claim_id, customer_id=row["customer_id"], payload=payload
         )
-        return True
+
+    def _current(self, claim_id: str) -> MemoryTask | None:
+        row = self._db.fetch_one(
+            "SELECT m.*, c.customer_id AS current_customer_id, "
+            "c.claim_type AS current_claim_type, c.decision AS current_decision, "
+            "c.payout AS current_payout, c.reason AS current_reason, "
+            "c.policy_section AS current_policy_section FROM memory_tasks m "
+            "JOIN claims c ON c.claim_id = m.claim_id "
+            "WHERE m.claim_id = ? AND c.status = 'decided' "
+            "AND (c.decision = 'decline' OR "
+            "(c.decision = 'approve' AND c.paid_amount IS NOT NULL))",
+            (claim_id,),
+        )
+        if row is None:
+            return None
+        task = self._task(row)
+        if (
+            task.customer_id != row["current_customer_id"]
+            or task.payload.get("claim_id") != claim_id
+            or any(
+                task.payload.get(field) != row[f"current_{field}"]
+                for field in SAFE_FIELDS
+            )
+        ):
+            return None
+        return task
 
     @staticmethod
     def _task(row: Any) -> MemoryTask:  # noqa: ANN401

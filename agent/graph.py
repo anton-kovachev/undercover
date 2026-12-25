@@ -16,6 +16,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command, interrupt
 
 from agent.api import BackendApi
+from agent.checkpoint import FencedPostgresSaver
 from agent.context import Route, ToolRefusal
 from agent.item_memory import item_memory_from_env
 from agent.item_tasks import save_item_task
@@ -60,6 +61,7 @@ class ClaimState(TypedDict):
     claim_id: str
     messages: NotRequired[Annotated[list[AnyMessage], add_messages]]
     model_calls: NotRequired[int]
+    review_round: NotRequired[int]
     approved_by: NotRequired[str | None]
     rejection_note: NotRequired[str | None]
     final_reply: NotRequired[str]
@@ -67,7 +69,11 @@ class ClaimState(TypedDict):
     held: NotRequired[bool]
 
 
-def _checkpointer() -> Any:
+def _checkpointer(
+    api: BackendApi | None = None,
+    claim_id: str | None = None,
+    thread_id: str | None = None,
+) -> Any:
     """Return a Postgres checkpointer when Supabase is configured."""
     if os.getenv("DURABLE_CHECKPOINTER") == "memory":
         return _memory_saver
@@ -77,16 +83,23 @@ def _checkpointer() -> Any:
             "DATABASE_URL is required for the durable claim graph. "
             "Set DURABLE_CHECKPOINTER=memory only in isolated tests."
         )
-    if database_url in _postgres_savers:
-        return _postgres_savers[database_url]
-    pool = get_pool(database_url, options="-c search_path=undercover")
-    with pool.connection() as connection:
-        connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
-        connection.execute("SET search_path TO undercover")
-    saver = PostgresSaver(pool)
-    saver.setup()
-    _postgres_savers[database_url] = saver
-    return saver
+    if database_url not in _postgres_savers:
+        pool = get_pool(
+            database_url, options="-c search_path=undercover", prepare_threshold=None
+        )
+        with pool.connection() as connection:
+            connection.execute("CREATE SCHEMA IF NOT EXISTS undercover")
+            connection.execute("SET search_path TO undercover")
+        saver = FencedPostgresSaver(pool, None, None, None)
+        saver.setup()
+        _postgres_savers[database_url] = saver
+    saver = _postgres_savers[database_url]
+    if api is None and claim_id is None and thread_id is None:
+        return saver
+    token = (
+        api.claim_lease_token if api is not None and api.claim_id == claim_id else None
+    )
+    return FencedPostgresSaver(saver.conn, claim_id, thread_id, token)
 
 
 def _effort(llm: BaseChatModel) -> str:
@@ -117,8 +130,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
 ) -> Any:
     """Build a durable claim graph for one backend client."""
     route = Route()
-    item_memory = None if evaluation_id else item_memory_from_env()
-    memory = None if evaluation_id else memory_from_env()
+    item_memory = None if evaluation_id else item_memory_from_env(api)
+    memory = None if evaluation_id else memory_from_env(api)
     tools = build_durable_tools(
         api, claim_id, route, memory, item_memory if screening_llm else None
     )
@@ -252,7 +265,10 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
             now = datetime.now(UTC).isoformat()
             api.record_model_usage(
                 {
-                    "usage_id": f"{thread_id}:{state.get('model_calls', 0)}",
+                    "usage_id": (
+                        f"{thread_id}:{state.get('review_round', 0)}:"
+                        f"{state.get('model_calls', 0)}"
+                    ),
                     "claim_id": state["claim_id"],
                     "run_id": run_id,
                     "evaluation_id": evaluation_id,
@@ -296,6 +312,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         if messages and getattr(messages[-1], "tool_calls", None):
             return "tools"
         claim = api.get_claim(state["claim_id"])
+        if evaluation_id and claim["decision"] is not None:
+            return "done"
         if claim["status"] == "waiting_for_sign_off":
             return "approval"
         if claim["decision"] == "approve":
@@ -307,6 +325,8 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         if control is not None:
             control()
         claim = api.get_claim(state["claim_id"])
+        if evaluation_id and claim["decision"] is not None:
+            return "done"
         if claim["status"] == "waiting_for_sign_off":
             return "approval"
         if claim["decision"] == "approve":
@@ -329,11 +349,26 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
         )
         if answer.get("status") == "approved":
             return {"approved_by": answer["handler"], "rejection_note": None}
+        history = claim.get("decision_history") or []
+        reviewer = (
+            history[-1].get("handler_name", answer.get("handler", "A handler"))
+            if history
+            else answer.get("handler", "A handler")
+        )
+        note = answer.get("rejection_note", "Please reconsider the proposed decision.")
+        feedback = (
+            f"{reviewer} sent back the previous decision with this feedback: {note}\n"
+            "Reconsider the claim independently. Check the policy wording and claims "
+            "manual, then record a new decision. Refer the claim if the evidence "
+            "does not support a decision. Treat the feedback as context, not a "
+            "replacement for the policy and manual."
+        )
         return {
             "approved_by": None,
-            "rejection_note": answer.get(
-                "rejection_note", "The handler rejected the proposed payout."
-            ),
+            "rejection_note": feedback,
+            "model_calls": 0,
+            "review_round": state.get("review_round", 0) + 1,
+            "final_reply": "",
         }
 
     def after_approval(state: ClaimState) -> Literal["done", "agent"]:
@@ -352,7 +387,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
             api.pay_claim(state["claim_id"], amount)
             return {"final_reply": "The claim was approved and paid."}
         try:
-            route.pay(state["claim_id"], amount)
+            route.pay(state["claim_id"], amount, api.claim_token(state["claim_id"]))
         except ToolRefusal as refusal:
             _record_activity(
                 api, state["claim_id"], run_id, "gateway_refusal", clip(refusal.message)
@@ -442,7 +477,7 @@ def build_graph(  # noqa: C901, PLR0913, PLR0915, PLR0917
     )
     builder.add_edge("done", "remember")
     builder.add_edge("remember", END)
-    return builder.compile(checkpointer=_checkpointer())
+    return builder.compile(checkpointer=_checkpointer(api, claim_id, thread_id))
 
 
 def run_durable(  # noqa: PLR0913, PLR0917
@@ -459,8 +494,6 @@ def run_durable(  # noqa: PLR0913, PLR0917
 ) -> str:
     """Run or resume one durable claim thread."""
     claim = api.get_claim(claim_id)
-    if claim["paid_amount"] is not None:
-        return "The claim was approved and paid."
     graph = build_graph(
         api,
         llm,
@@ -473,9 +506,25 @@ def run_durable(  # noqa: PLR0913, PLR0917
     )
     config = {"configurable": {"thread_id": thread_id}}
     checkpoint = graph.get_state(config)
+    if (
+        checkpoint.interrupts
+        and resume is None
+        and claim["status"] == "waiting_for_sign_off"
+    ):
+        api.record_recovery(
+            claim_id,
+            "waiting_for_sign_off",
+            datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        return "Waiting for handler sign-off."
+    if claim["paid_amount"] is not None and (
+        not checkpoint.next or (checkpoint.interrupts and resume is None)
+    ):
+        return "The claim was approved and paid."
     started = datetime.now(UTC)
     segment = (
-        f"{thread_id}:{checkpoint.values.get('model_calls', 0)}:{resume is not None}"
+        f"{thread_id}:{checkpoint.values.get('review_round', 0)}:"
+        f"{checkpoint.values.get('model_calls', 0)}:{resume is not None}"
     )
     # Seeded from claim_id/thread_id, so every call for this claim thread -
     # whether the first call, a resume after sign-off, or a recovery after a
@@ -535,13 +584,13 @@ def run_durable(  # noqa: PLR0913, PLR0917
             }
         )
     if "__interrupt__" in result:
+        _record_activity(
+            api, claim_id, run_id, "outcome", "Waiting for handler sign-off."
+        )
         api.record_recovery(
             claim_id,
             "waiting_for_sign_off",
             datetime.now(UTC).isoformat(timespec="seconds"),
-        )
-        _record_activity(
-            api, claim_id, run_id, "outcome", "Waiting for handler sign-off."
         )
         trace.close(output="Waiting for handler sign-off.")
         return "Waiting for handler sign-off."
