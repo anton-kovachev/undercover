@@ -1,5 +1,18 @@
 # Status
 
+## Bug-fix plan (in progress)
+
+Reset now invalidates existing item-memory tasks, making their published
+revisions unavailable and rejecting stale acknowledgements. A later screened
+claim can queue a newer revision. This is not S3 cleanup: objects and vectors
+remain, no cleanup outbox exists, and a backfill already in progress is not
+fenced by reset. The other bug-fix plan phases remain unimplemented; do not
+treat this change as completing the reset requirement or as rollout approval.
+`npm run check:python` passed with 499 tests and 15 skips. `npm run check`
+stopped at the Runtime package test because the existing local
+`runtime/policy.json` grants do not match its empty-policy expectation; the
+component and browser checks did not run.
+
 AWS Gateway and memory clients default to `eu-north-1`; set `AWS_REGION` to
 use another region consistently. Changing the setting does not move existing
 AWS resources. Restart running agent processes and notebook kernels after changing it.

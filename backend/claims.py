@@ -290,6 +290,12 @@ class ClaimRepository:
             return
         placeholders = ", ".join("?" for _ in claim_ids)
         params = tuple(claim_ids)
+        self._db.execute(
+            "UPDATE item_memory_tasks SET revision = revision + 1, "  # noqa: S608
+            "status = 'invalidated', last_error = NULL "
+            f"WHERE claim_id IN ({placeholders})",
+            params,
+        )
         for table in (
             "claim_decision_reviews",
             "claim_resume_leases",

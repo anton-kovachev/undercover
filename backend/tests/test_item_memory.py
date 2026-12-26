@@ -61,11 +61,48 @@ def test_empty_item_changes_are_queued_but_initially_empty_claims_are_not(
     assert task["items"] == []
 
 
-def test_failed_task_remains_pending_and_reset_does_not_remove_it(
-    client: TestClient, db: Database
+@pytest.mark.parametrize("published", [False, True])
+def test_reset_fences_old_item_snapshot_and_allows_a_new_one(
+    client: TestClient, db: Database, published: bool
 ) -> None:
+    claim_id = "CLM-1001"
+    assert start_claim(client, claim_id).status_code == 200
+    old = queue(client, claim_id).json()
+    if published:
+        assert (
+            client.post(f"/api/item-memory-tasks/{claim_id}/1/done").status_code == 200
+        )
+        assert ItemMemoryRepository(db).current(claim_id) is not None
+    assert client.post(f"/api/claims/{claim_id}/reset").status_code == 200
+    assert ItemMemoryRepository(db).current(claim_id) is None
+    assert ItemMemoryRepository(db).pending() == []
+    assert client.post(f"/api/item-memory-tasks/{claim_id}/1/done").status_code == 409
+    invalidated = ItemMemoryRepository(db).get(claim_id)
+    assert invalidated is not None
+    assert (
+        client.post(
+            f"/api/item-memory-tasks/{claim_id}/{invalidated.revision}/done"
+        ).status_code
+        == 409
+    )
+
+    assert start_claim(client, claim_id).status_code == 200
+    new = queue(client, claim_id).json()
+    assert new["revision"] > old["revision"]
+    assert new["status"] == "pending"
+    assert client.post(f"/api/item-memory-tasks/{claim_id}/1/done").status_code == 409
+    assert (
+        client.post(
+            f"/api/item-memory-tasks/{claim_id}/{new['revision']}/done"
+        ).status_code
+        == 200
+    )
+    assert ItemMemoryRepository(db).current(claim_id) is not None
+
+
+def test_failed_task_is_invalidated_by_reset(client: TestClient, db: Database) -> None:
     assert start_claim(client, "CLM-1001").status_code == 200
-    task = queue(client, "CLM-1001").json()
+    queue(client, "CLM-1001")
     response = client.post(
         "/api/item-memory-tasks/CLM-1001/1/failed", json={"error": "unavailable"}
     )
@@ -76,7 +113,30 @@ def test_failed_task_remains_pending_and_reset_does_not_remove_it(
     assert client.post("/api/claims/CLM-1001/reset").status_code == 200
     saved = ItemMemoryRepository(db).get("CLM-1001")
     assert saved is not None
-    assert saved.revision == task["revision"]
+    assert saved.status == "invalidated"
+    assert ItemMemoryRepository(db).pending() == []
+
+
+def test_bulk_reset_only_invalidates_selected_item_snapshots(
+    client: TestClient, db: Database
+) -> None:
+    for claim_id in ("CLM-1001", "CLM-1002"):
+        assert start_claim(client, claim_id).status_code == 200
+        assert queue(client, claim_id).status_code == 200
+        assert (
+            client.post(f"/api/item-memory-tasks/{claim_id}/1/done").status_code == 200
+        )
+
+    failed = client.post(
+        "/api/claims/reset", json={"claim_ids": ["CLM-1001", "missing"]}
+    )
+    assert failed.status_code == 404
+    assert ItemMemoryRepository(db).current("CLM-1001") is not None
+
+    response = client.post("/api/claims/reset", json={"claim_ids": ["CLM-1001"]})
+    assert response.status_code == 200
+    assert ItemMemoryRepository(db).current("CLM-1001") is None
+    assert ItemMemoryRepository(db).current("CLM-1002") is not None
 
 
 def test_unknown_claim_and_missing_agent_key_are_rejected(client: TestClient) -> None:

@@ -126,7 +126,8 @@ class ItemMemoryRepository:
                 "WHERE item_memory_tasks.payload <> excluded.payload "
                 "OR item_memory_tasks.customer_id <> excluded.customer_id "
                 "OR item_memory_tasks.screened_fingerprint "
-                "<> excluded.screened_fingerprint",
+                "<> excluded.screened_fingerprint "
+                "OR item_memory_tasks.status = 'invalidated'",
                 (claim_id, row["customer_id"], payload, fingerprint, stamp, stamp),
             )
             return self.get(claim_id)
@@ -202,6 +203,7 @@ class ItemMemoryRepository:
             if (
                 task is None
                 or task.revision != revision
+                or task.status == "invalidated"
                 or (error and task.status == "done")
             ):
                 return False
