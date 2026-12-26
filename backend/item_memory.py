@@ -81,14 +81,16 @@ class ItemMemoryRepository:
     ) -> ItemMemoryTask | None:
         """Snapshot a live claim's items without accepting customer data."""
         with self.db.transaction():
+            if lease_token is not None:
+                from backend.item_backfill import ItemBackfillRepository  # noqa: PLC0415
+                from backend.work_coordination import WorkCoordinator  # noqa: PLC0415
+
+                WorkCoordinator(self.db).lock()
+                ItemBackfillRepository(self.db).require_lease(lease_token)
             if claim_lease_token is not None:
                 from backend.claim_coordination import ClaimCoordinator  # noqa: PLC0415
 
                 ClaimCoordinator(self.db).require_current(claim_id, claim_lease_token)
-            if lease_token is not None:
-                from backend.item_backfill import ItemBackfillRepository  # noqa: PLC0415
-
-                ItemBackfillRepository(self.db).require_lease(lease_token)
             statement = (
                 "SELECT claims.* FROM claims "
                 "WHERE claims.claim_id = ? AND NOT EXISTS "

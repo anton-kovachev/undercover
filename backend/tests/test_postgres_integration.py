@@ -347,6 +347,47 @@ def test_item_backfill_lease_and_progress_round_trip_through_postgres(
         backfill.release(lease.token)
 
 
+def test_reset_waits_for_backfill_and_fences_its_lease(
+    postgres_client: TestClient, postgres_db: Database
+) -> None:
+    claim_id = "CLM-1025"
+    assert (
+        postgres_client.post(f"/api/claims/{claim_id}/start-direct").status_code == 200
+    )
+    backfill = ItemBackfillRepository(postgres_db)
+    lease = backfill.acquire()
+    locked, release, resetting = Event(), Event(), Event()
+
+    def queue() -> None:
+        with postgres_db.transaction():
+            WorkCoordinator(postgres_db).lock()
+            backfill.require_lease(lease.token)
+            locked.set()
+            assert release.wait(20)
+            assert postgres_db.fetch_one(
+                "SELECT claim_id FROM claims WHERE claim_id = ? FOR UPDATE",
+                (claim_id,),
+            )
+
+    def reset() -> int:
+        resetting.set()
+        return postgres_client.post(f"/api/claims/{claim_id}/reset").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        queued = workers.submit(queue)
+        try:
+            assert locked.wait(20)
+            resetting_task = workers.submit(reset)
+            assert resetting.wait(20)
+        finally:
+            release.set()
+        queued.result(timeout=20)
+        assert resetting_task.result(timeout=20) == 200
+    assert ItemMemoryRepository(postgres_db).current(claim_id) is None
+    with pytest.raises(RuntimeError, match="expired"):
+        backfill.require_lease(lease.token)
+
+
 def test_a_postgres_checkpointer_can_be_built_and_reused(
     postgres_db: Database,  # noqa: ARG001
     monkeypatch: pytest.MonkeyPatch,

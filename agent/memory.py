@@ -255,9 +255,10 @@ class CustomerMemory:
                 record = self._verified_record(customer_id, claim_id, task, task_id)
                 if record is not None:
                     return record
-            record = self._verified_record(customer_id, claim_id, task, None)
-            if record is not None:
-                return record
+            if task.get("legacy_allowed", True):
+                record = self._verified_record(customer_id, claim_id, task, None)
+                if record is not None:
+                    return record
         raise LookupError(f"No current memory exists for claim {claim_id}.")
 
     def _verified(
@@ -274,7 +275,7 @@ class CustomerMemory:
         if task is None:
             return None
         task_id = metadata.get("task_id")
-        if task_id is None:
+        if task_id is None and task.get("legacy_allowed", True):
             key = self._legacy_key(customer_id, claim_id)
         elif isinstance(task_id, str) and task_id == task.get("task_id"):
             key = self.key(customer_id, claim_id, task_id)

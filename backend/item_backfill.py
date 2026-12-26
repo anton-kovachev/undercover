@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from backend.claims import now
 from backend.database import Database
+from backend.work_coordination import WorkCoordinator
 
 BackfillStatus = Literal["queued", "empty", "flagged", "failed"]
 LEASE_SECONDS = 1800
@@ -52,15 +53,17 @@ class ItemBackfillRepository:
 
     def acquire(self) -> BackfillLease:
         """Acquire the exclusive lease, or refuse while another operator holds it."""
-        current = int(time.time())
         token = uuid.uuid4().hex
-        row = self.db.fetch_one(
-            "INSERT INTO item_memory_backfill_lease (id, token, expires_at) "
-            "VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET "
-            "token = excluded.token, expires_at = excluded.expires_at "
-            "WHERE item_memory_backfill_lease.expires_at <= ? RETURNING token",
-            (token, current + LEASE_SECONDS, current),
-        )
+        with self.db.transaction():
+            WorkCoordinator(self.db).lock()
+            current = int(time.time())
+            row = self.db.fetch_one(
+                "INSERT INTO item_memory_backfill_lease (id, token, expires_at) "
+                "VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET "
+                "token = excluded.token, expires_at = excluded.expires_at "
+                "WHERE item_memory_backfill_lease.expires_at <= ? RETURNING token",
+                (token, current + LEASE_SECONDS, current),
+            )
         if row is None:
             raise RuntimeError("Another item-memory backfill is running.")
         return BackfillLease(token=str(row["token"]))
@@ -103,6 +106,7 @@ class ItemBackfillRepository:
     def record(self, claim_id: str, result: BackfillResult) -> None:
         """Persist a result, without overwriting an already finished result."""
         with self.db.transaction():
+            WorkCoordinator(self.db).lock()
             self.require_lease(result.token)
             row = self.db.fetch_one(
                 "SELECT claim_id FROM claims WHERE claim_id = ? AND NOT EXISTS "

@@ -26,6 +26,7 @@ class MemoryTask(BaseModel):
     payload: dict[str, Any]
     attempts: int
     last_error: str | None
+    legacy_allowed: bool = True
 
 
 class MemoryFailure(BaseModel):
@@ -122,13 +123,20 @@ class MemoryTaskRepository:
         """Return the current publication or a verifiable legacy claim."""
         task = self._current(claim_id)
         if task is not None:
-            return task if task.status == DONE else None
+            if task.status != DONE:
+                return None
+            reset = self._db.fetch_one(
+                "SELECT 1 FROM memory_reset_markers WHERE claim_id = ?", (claim_id,)
+            )
+            return task.model_copy(update={"legacy_allowed": reset is None})
         row = self._db.fetch_one(
             "SELECT c.* FROM claims c WHERE c.claim_id = ? AND c.status = 'decided' "
             "AND (c.decision = 'decline' OR "
             "(c.decision = 'approve' AND c.paid_amount IS NOT NULL)) "
             "AND NOT EXISTS (SELECT 1 FROM memory_tasks m "
             "WHERE m.claim_id = c.claim_id) "
+            "AND NOT EXISTS (SELECT 1 FROM memory_reset_markers r "
+            "WHERE r.claim_id = c.claim_id) "
             "AND NOT EXISTS (SELECT 1 FROM evaluation_claims e "
             "WHERE e.copy_claim_id = c.claim_id)",
             (claim_id,),

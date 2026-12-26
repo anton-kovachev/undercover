@@ -210,3 +210,51 @@ def test_backfill_lease_excludes_concurrent_and_expired_operators(
     assert client.post("/api/item-memory-backfill/lease").status_code == 409
     assert api.queue_backfill_item("CLM-1001", fingerprint, current) is not None
     api.release_item_backfill_lease(current)
+
+
+def test_reset_fences_an_in_flight_backfill(client: TestClient) -> None:
+    api = BackendApi(cast("httpx.Client", client))
+    claim_id = "CLM-1001"
+    assert client.post(f"/api/claims/{claim_id}/start-direct").status_code == 200
+    token = api.acquire_item_backfill_lease()
+    fingerprint = screening_fingerprint(api.get_claim(claim_id))
+
+    assert client.post(f"/api/claims/{claim_id}/reset").status_code == 200
+    assert (
+        client.post(
+            f"/api/item-memory-backfill/queue/{claim_id}",
+            json={"fingerprint": fingerprint, "token": token},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/item-memory-backfill/{claim_id}",
+            json={
+                "status": "flagged",
+                "fingerprint": fingerprint,
+                "error": "",
+                "token": token,
+            },
+        ).status_code
+        == 409
+    )
+    assert api.item_memory_tasks() == []
+    current = api.acquire_item_backfill_lease()
+    api.release_item_backfill_lease(current)
+
+
+def test_failed_bulk_reset_preserves_backfill_lease(client: TestClient) -> None:
+    api = BackendApi(cast("httpx.Client", client))
+    claim_id = "CLM-1001"
+    assert client.post(f"/api/claims/{claim_id}/start-direct").status_code == 200
+    token = api.acquire_item_backfill_lease()
+    fingerprint = screening_fingerprint(api.get_claim(claim_id))
+    assert (
+        client.post(
+            "/api/claims/reset", json={"claim_ids": [claim_id, "missing"]}
+        ).status_code
+        == 404
+    )
+    assert api.queue_backfill_item(claim_id, fingerprint, token) is not None
+    api.release_item_backfill_lease(token)

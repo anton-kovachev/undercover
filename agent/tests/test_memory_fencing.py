@@ -140,6 +140,22 @@ def test_summary_generation_is_immutable() -> None:
         memory.save("CUS-1", "CLM-1", "replacement", "MEM-1")
 
 
+def _decide_again(client: TestClient, endpoint: str) -> None:
+    token = client.post(f"{endpoint}/start-direct").json()["claim_lease_token"]
+    response = client.post(
+        f"{endpoint}/decision",
+        json={
+            "claim_lease_token": token,
+            "decision": "decline",
+            "payout": 0,
+            "reason": "Not covered",
+            "policy_section": "3",
+            "decided_by": "Agent",
+        },
+    )
+    assert response.status_code == 200
+
+
 def test_legacy_summary_requires_matching_current_task_and_customer(
     client: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,6 +227,22 @@ def test_legacy_summary_requires_matching_current_task_and_customer(
     objects.data[key] = json.dumps(record).encode()
     assert memory.search(customer_id, "claim") == []
     assert client.post(f"{endpoint}/reset").status_code == 200
+    assert memory.search(customer_id, "claim") == []
+    with pytest.raises(LookupError, match="No current memory"):
+        memory.read_current(customer_id, claim_id)
+    record["text"] = text
+    record["version"] = _digest(text)
+    objects.data[key] = json.dumps(record).encode()
+    monkeypatch.delenv("UNDERCOVER_MEMORY_BUCKET")
+    _decide_again(client, endpoint)
+    assert memory.search(customer_id, "claim") == []
+    with pytest.raises(LookupError, match="No current memory"):
+        memory.read_current(customer_id, claim_id)
+    assert client.post(f"{endpoint}/reset").status_code == 200
+    monkeypatch.setenv("UNDERCOVER_MEMORY_BUCKET", "enabled")
+    _decide_again(client, endpoint)
+    task = api.memory_tasks()[0]
+    api.finish_memory_task(task["task_id"])
     assert memory.search(customer_id, "claim") == []
     with pytest.raises(LookupError, match="No current memory"):
         memory.read_current(customer_id, claim_id)

@@ -8,9 +8,10 @@ authorize deployment, AWS resource changes, or resets of live claims.
 
 The reset path now invalidates an existing item-memory revision and rejects
 acknowledgements for it. A later screened run can queue a higher revision.
-This is only part of Phase 2: it does not delete S3 objects or vectors, provide
-a cleanup outbox, or fence an already-running backfill. All phases and their
-success criteria remain open.
+Reset also records a durable marker that prevents legacy summaries from
+reappearing, and revokes an in-flight backfill lease before changing claims.
+This is only part of Phase 2: it does not delete S3 objects or vectors or
+provide a cleanup outbox. All phases and their success criteria remain open.
 
 ## Findings and scope
 

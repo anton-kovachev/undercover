@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS memory_tasks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memory_reset_markers (
+    claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id)
+);
 CREATE TABLE IF NOT EXISTS item_memory_tasks (
     claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
     customer_id TEXT NOT NULL,

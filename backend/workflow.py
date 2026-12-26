@@ -310,6 +310,7 @@ class ClaimWorkflow:
             from backend.work_coordination import WorkCoordinator  # noqa: PLC0415
 
             WorkCoordinator(self._db).lock()
+            self._db.execute("DELETE FROM item_memory_backfill_lease WHERE id = 1")
             selected = claim_ids or self._claims.resettable_ids()
             for claim_id in selected:
                 ClaimCoordinator(self._db).invalidate(claim_id)

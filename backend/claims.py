@@ -291,6 +291,11 @@ class ClaimRepository:
         placeholders = ", ".join("?" for _ in claim_ids)
         params = tuple(claim_ids)
         self._db.execute(
+            "INSERT OR IGNORE INTO memory_reset_markers (claim_id) "  # noqa: S608
+            f"SELECT claim_id FROM claims WHERE claim_id IN ({placeholders})",
+            params,
+        )
+        self._db.execute(
             "UPDATE item_memory_tasks SET revision = revision + 1, "  # noqa: S608
             "status = 'invalidated', last_error = NULL "
             f"WHERE claim_id IN ({placeholders})",
@@ -309,6 +314,7 @@ class ClaimRepository:
             "harness_todos",
             "claim_calculations",
             "memory_tasks",
+            "item_memory_backfill",
             "claim_sources",
         ):
             self._db.execute(
