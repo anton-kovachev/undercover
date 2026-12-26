@@ -10,8 +10,12 @@ The reset path now invalidates an existing item-memory revision and rejects
 acknowledgements for it. A later screened run can queue a higher revision.
 Reset also records a durable marker that prevents legacy summaries from
 reappearing, and revokes an in-flight backfill lease before changing claims.
-This is only part of Phase 2: it does not delete S3 objects or vectors or
-provide a cleanup outbox. All phases and their success criteria remain open.
+Reset also records pending cleanup work transactionally, including the customer,
+summary task IDs and item revision. Reset responses report pending cleanup,
+and handlers can inspect `GET /api/claims/{id}/memory-cleanup`. There is no
+cleanup worker yet: these records do not delete objects or vectors and remain
+pending. Resets completed before this change have no such cleanup record.
+This is only part of Phase 2; all phases and their criteria remain open.
 
 ## Findings and scope
 

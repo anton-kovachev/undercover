@@ -796,6 +796,59 @@ def test_reset_returns_an_error_claim_to_waiting(client: TestClient) -> None:
     assert response.json()["error_reason"] is None
 
 
+def test_reset_records_pending_cleanup_and_previous_generations(
+    client: TestClient, db: Database
+) -> None:
+    assert start_claim(client, CLAIM).status_code == 200
+    customer_id = client.get(f"/api/claims/{CLAIM}").json()["customer_id"]
+    for task_id in ("MEM-old-1", "MEM-old-2"):
+        db.execute(
+            "INSERT INTO memory_tasks "
+            "(task_id, claim_id, customer_id, status, payload, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'pending', '{}', 'time', 'time')",
+            (task_id, CLAIM, customer_id),
+        )
+    db.execute(
+        "INSERT INTO item_memory_tasks "
+        "(claim_id, customer_id, revision, status, payload, created_at, updated_at) "
+        "VALUES (?, ?, 7, 'done', '[]', 'time', 'time')",
+        (CLAIM, customer_id),
+    )
+
+    response = client.post(f"/api/claims/{CLAIM}/reset")
+    assert response.status_code == 200
+    assert response.json()["memory_cleanup"] == "pending"
+    row = db.fetch_one(
+        "SELECT * FROM memory_cleanup_tasks WHERE claim_id = ?", (CLAIM,)
+    )
+    assert row is not None
+    assert row["customer_id"] == customer_id
+    assert row["summary_task_ids"] == '["MEM-old-1", "MEM-old-2"]'
+    assert row["item_revision"] == 7
+    assert row["status"] == "pending"
+    assert (
+        db.fetch_one("SELECT 1 FROM memory_tasks WHERE claim_id = ?", (CLAIM,)) is None
+    )
+    status_response = client.get(f"/api/claims/{CLAIM}/memory-cleanup")
+    assert status_response.status_code == 200
+    assert status_response.json()[0]["cleanup_id"] == row["cleanup_id"]
+    assert status_response.json()[0]["status"] == "pending"
+
+    assert start_claim(client, CLAIM).status_code == 200
+    assert client.post(f"/api/claims/{CLAIM}/reset").status_code == 200
+    assert len(client.get(f"/api/claims/{CLAIM}/memory-cleanup").json()) == 2
+
+
+def test_invalid_bulk_reset_does_not_queue_cleanup(
+    client: TestClient, db: Database
+) -> None:
+    assert start_claim(client, CLAIM).status_code == 200
+    response = client.post("/api/claims/reset", json={"claim_ids": [CLAIM, "CLM-1002"]})
+    assert response.status_code == 409
+    assert client.get(f"/api/claims/{CLAIM}").json()["status"] == "in_progress"
+    assert db.fetch_one("SELECT 1 FROM memory_cleanup_tasks") is None
+
+
 def test_reset_returns_an_in_progress_claim_to_waiting(
     client: TestClient, db: Database
 ) -> None:

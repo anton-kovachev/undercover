@@ -6,16 +6,20 @@ Reset now invalidates existing item-memory tasks, making their published
 revisions unavailable and rejecting stale acknowledgements. A later screened
 claim can queue a newer revision. A reset marker prevents legacy summary
 fallback, and reset interrupts any running item backfill by revoking its
-lease; the operator may restart it. This is not S3 cleanup: objects and vectors
-remain and no cleanup outbox exists. The other bug-fix plan phases remain
-unimplemented; do not treat this change as completing the reset requirement
-or as rollout approval. Updated backend and agent readers must be rolled out
-together so older readers do not bypass the marker.
-`npm run check:python` passed with 517 tests against disposable PostgreSQL.
-An earlier `npm run check`
-stopped at the Runtime package test because the existing local
-`runtime/policy.json` grants do not match its empty-policy expectation; the
-component and browser checks did not run.
+lease; the operator may restart it. Each new reset records pending cleanup in
+the database, reports it in the reset response, and exposes it to handlers at
+`GET /api/claims/{id}/memory-cleanup`. There is no cleanup worker yet, so
+objects and vectors remain and pending records do not progress. Earlier
+resets have no cleanup record and need separate reconciliation. The other
+bug-fix plan phases remain unimplemented; do not treat this change as
+completing the reset requirement or as rollout approval. Updated backend and
+agent readers must be rolled out together so older readers do not bypass the
+marker.
+`npm run check` passed Python checks (504 tests, 17 skips), TypeScript,
+server and context checks, then stopped at the Runtime package test because
+the existing local `runtime/policy.json` grants do not match its empty-policy
+expectation; the component and browser checks did not run. A separate
+disposable PostgreSQL rollback/reopen regression passed for the cleanup records.
 
 AWS Gateway and memory clients default to `eu-north-1`; set `AWS_REGION` to
 use another region consistently. Changing the setting does not move existing

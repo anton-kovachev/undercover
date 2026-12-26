@@ -5,13 +5,16 @@ from fastapi import APIRouter, HTTPException
 from backend.dependencies import (
     ClaimsDep,
     CurrentHandlerDep,
+    DatabaseDep,
     SharedAccessDep,
     WorkflowDep,
 )
 from backend.models import (
     Claim,
     ClaimCustomerIdentity,
+    ClaimReset,
     ClaimSummary,
+    MemoryCleanupStatus,
     ResetClaimsRequest,
     ResetClaimsResponse,
 )
@@ -52,16 +55,33 @@ def reset_claims(
 ) -> ResetClaimsResponse:
     """Reset selected or all active, decided and errored claims."""
     _require_action_handler(current)
-    return ResetClaimsResponse(reset_claim_ids=workflow.reset_claims(request.claim_ids))
+    selected = workflow.reset_claims(request.claim_ids)
+    return ResetClaimsResponse(
+        reset_claim_ids=selected,
+        memory_cleanup="pending" if selected else "not_required",
+    )
 
 
 @router.post("/{claim_id}/reset", operation_id="reset_claim")
 def reset_claim(
     claim_id: str, workflow: WorkflowDep, current: CurrentHandlerDep
-) -> Claim:
+) -> ClaimReset:
     """Reset one active, decided or errored claim to its initial state."""
     _require_action_handler(current)
-    return workflow.reset_claim(claim_id)
+    return ClaimReset(**workflow.reset_claim(claim_id).model_dump())
+
+
+@router.get("/{claim_id}/memory-cleanup", operation_id="claim_memory_cleanup")
+def claim_memory_cleanup(
+    claim_id: str, db: DatabaseDep, _: CurrentHandlerDep
+) -> list[MemoryCleanupStatus]:
+    """List physical memory cleanup work for a claim."""
+    rows = db.fetch_all(
+        "SELECT cleanup_id, status, created_at FROM memory_cleanup_tasks "
+        "WHERE claim_id = ? ORDER BY created_at, cleanup_id",
+        (claim_id,),
+    )
+    return [MemoryCleanupStatus(**dict(row)) for row in rows]
 
 
 @router.get("/{claim_id}", operation_id="get_claim")

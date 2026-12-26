@@ -230,6 +230,20 @@ class ClaimStarted(Claim):
     claim_lease_token: str = Field(min_length=1)
 
 
+class ClaimReset(Claim):
+    """A reset claim whose memory cleanup remains pending."""
+
+    memory_cleanup: str = "pending"
+
+
+class MemoryCleanupStatus(BaseModel):
+    """A claim reset's pending physical memory cleanup."""
+
+    cleanup_id: str
+    status: str
+    created_at: str
+
+
 class Plan(BaseModel):
     """The limits of one plan."""
 
@@ -637,6 +651,7 @@ class ResetClaimsResponse(BaseModel):
     """Claims returned to their initial waiting state."""
 
     reset_claim_ids: list[str]
+    memory_cleanup: str = "pending"
 
 
 class RecoveryRequest(BaseModel):

@@ -290,6 +290,32 @@ class ClaimRepository:
             return
         placeholders = ", ".join("?" for _ in claim_ids)
         params = tuple(claim_ids)
+        rows = self._db.fetch_all(
+            "SELECT c.claim_id, c.customer_id, i.revision "  # noqa: S608
+            "FROM claims c "
+            "LEFT JOIN item_memory_tasks i ON i.claim_id = c.claim_id "
+            f"WHERE c.claim_id IN ({placeholders})",
+            params,
+        )
+        for row in rows:
+            tasks = self._db.fetch_all(
+                "SELECT task_id FROM memory_tasks WHERE claim_id = ? ORDER BY task_id",
+                (row["claim_id"],),
+            )
+            self._db.execute(
+                "INSERT INTO memory_cleanup_tasks "
+                "(cleanup_id, claim_id, customer_id, summary_task_ids, "
+                "item_revision, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    f"CLEAN-{uuid.uuid4().hex}",
+                    row["claim_id"],
+                    row["customer_id"],
+                    json.dumps([task["task_id"] for task in tasks]),
+                    row["revision"],
+                    "pending",
+                    now(),
+                ),
+            )
         self._db.execute(
             "INSERT OR IGNORE INTO memory_reset_markers (claim_id) "  # noqa: S608
             f"SELECT claim_id FROM claims WHERE claim_id IN ({placeholders})",

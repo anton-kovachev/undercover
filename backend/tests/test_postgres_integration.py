@@ -87,6 +87,49 @@ class GraphStub(GenericFakeChatModel):
         return self
 
 
+def test_reset_cleanup_record_is_atomic_and_survives_reopen(
+    postgres_db: Database,
+) -> None:
+    claim_id = "CLM-1001"
+    claims = ClaimRepository(
+        postgres_db, EventRepository(postgres_db), SourceRepository(postgres_db)
+    )
+    before = len(
+        postgres_db.fetch_all(
+            "SELECT cleanup_id FROM memory_cleanup_tasks WHERE claim_id = ?",
+            (claim_id,),
+        )
+    )
+
+    def reset_then_fail() -> None:
+        with postgres_db.transaction():
+            claims.reset([claim_id])
+            raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match="rollback"):
+        reset_then_fail()
+    assert (
+        len(
+            postgres_db.fetch_all(
+                "SELECT cleanup_id FROM memory_cleanup_tasks WHERE claim_id = ?",
+                (claim_id,),
+            )
+        )
+        == before
+    )
+    with postgres_db.transaction():
+        claims.reset([claim_id])
+    reopened = Database(DATABASE_URL, durable=True)
+    try:
+        rows = reopened.fetch_all(
+            "SELECT status FROM memory_cleanup_tasks WHERE claim_id = ?", (claim_id,)
+        )
+        assert len(rows) == before + 1
+        assert all(row["status"] == "pending" for row in rows)
+    finally:
+        reopened.close()
+
+
 def _decision_message(claim_id: str, payout: float) -> AIMessage:
     return AIMessage(
         content="",

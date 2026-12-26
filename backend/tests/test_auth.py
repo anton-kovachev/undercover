@@ -195,6 +195,24 @@ def test_customer_identity_requires_handler(auth_client: TestClient, path: str) 
     assert response.status_code == 200
 
 
+def test_memory_cleanup_requires_handler(auth_client: TestClient) -> None:
+    path = "/api/claims/CLM-1001/memory-cleanup"
+    assert auth_client.get(path).status_code == 401
+    assert (
+        auth_client.get(path, headers={"X-API-Key": "test-agent-key"}).status_code
+        == 401
+    )
+    assert (
+        auth_client.get(
+            path,
+            headers={
+                "Authorization": f"Bearer {token('dana.whitfield@undercover.example')}"
+            },
+        ).status_code
+        == 200
+    )
+
+
 def test_registered_handler_can_start_dispatch(auth_client: TestClient) -> None:
     response = auth_client.post(
         "/api/dispatches",
