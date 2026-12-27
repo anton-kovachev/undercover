@@ -212,7 +212,17 @@ test("memory IAM grants use configured resources and the default region", () => 
     runtimePolicyGrants(summarySettings, "aws", "123456789012"),
     [
       {
-        actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+        actions: ["s3:ListBucketVersions"],
+        resources: ["arn:aws:s3:::undercover-memory-fixture"],
+      },
+      {
+        actions: [
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:PutObject",
+          "s3:DeleteObject",
+          "s3:DeleteObjectVersion",
+        ],
         resources: [
           "arn:aws:s3:::undercover-memory-fixture/customers/*/claim/*",
           "arn:aws:s3:::undercover-memory-fixture/customers/*/items/*",
@@ -224,6 +234,7 @@ test("memory IAM grants use configured resources and the default region", () => 
           "s3vectors:GetVectors",
           "s3vectors:QueryVectors",
           "s3vectors:DeleteVectors",
+          "s3vectors:ListVectors",
         ],
         resources: [
           "arn:aws:s3vectors:eu-north-1:123456789012:bucket/undercover-vectors-fixture/index/claim-summaries",
@@ -249,12 +260,12 @@ test("item memory adds only its distinct configured vector index and honors regi
     "aws",
     "123456789012",
   );
-  assert.deepEqual(grants[1].resources, [
+  assert.deepEqual(grants[2].resources, [
     "arn:aws:s3vectors:eu-west-1:123456789012:bucket/undercover-vectors-fixture/index/claim-summaries",
     "arn:aws:s3vectors:eu-west-1:123456789012:bucket/undercover-vectors-fixture/index/claim-items",
   ]);
   assert.equal(
-    grants[2].resources[0],
+    grants[3].resources[0],
     "arn:aws:sagemaker:eu-west-1:123456789012:endpoint/embedding-fixture",
   );
 });

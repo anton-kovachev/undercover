@@ -17,26 +17,38 @@ def save_item_task(
     if task["status"] != "pending":
         return None
     try:
-        memory.save(
-            str(task["customer_id"]),
-            claim_id,
-            [ClaimedItem.model_validate(item) for item in task["items"]],
-            revision=revision,
-        )
-    except Exception as error:  # noqa: BLE001
-        warning = f"Claimed items for {claim_id} were not saved: {error}"
+        lease = api.acquire_memory_publisher(claim_id, "items", str(revision), revision)
+    except BackendError as refusal:
+        if refusal.status_code in {404, CONFLICT}:
+            return None
+        raise
+    try:
         try:
-            api.finish_item_memory(claim_id, revision, str(error))
+            memory.save(
+                str(task["customer_id"]),
+                claim_id,
+                [ClaimedItem.model_validate(item) for item in task["items"]],
+                revision=revision,
+                before_write=lambda: api.renew_memory_publisher(
+                    claim_id, "items", str(revision), lease, revision
+                ),
+            )
+        except Exception as error:  # noqa: BLE001
+            warning = f"Claimed items for {claim_id} were not saved: {error}"
+            try:
+                api.finish_item_memory(claim_id, revision, str(error))
+            except BackendError as refusal:
+                if refusal.status_code != CONFLICT:
+                    raise
+            return warning
+        try:
+            api.finish_item_memory(claim_id, revision)
         except BackendError as refusal:
             if refusal.status_code != CONFLICT:
                 raise
-        return warning
-    try:
-        api.finish_item_memory(claim_id, revision)
-    except BackendError as refusal:
-        if refusal.status_code != CONFLICT:
-            raise
-    return None
+        return None
+    finally:
+        api.release_memory_publisher(claim_id, "items", str(revision), lease, revision)
 
 
 def save_pending_items(api: BackendApi, memory: ItemMemory) -> list[str]:

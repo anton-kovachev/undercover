@@ -266,7 +266,17 @@ export function runtimePolicyGrants(
   );
   return [
     {
-      actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      actions: ["s3:ListBucketVersions"],
+      resources: [`arn:${partition}:s3:::${bucket}`],
+    },
+    {
+      actions: [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+      ],
       resources: [
         `arn:${partition}:s3:::${bucket}/customers/*/claim/*`,
         `arn:${partition}:s3:::${bucket}/customers/*/items/*`,
@@ -278,6 +288,7 @@ export function runtimePolicyGrants(
         "s3vectors:GetVectors",
         "s3vectors:QueryVectors",
         "s3vectors:DeleteVectors",
+        "s3vectors:ListVectors",
       ],
       resources: vectors,
     },

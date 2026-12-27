@@ -39,6 +39,10 @@ class Health(Payload):
     pass
 
 
+class ReconcileMemory(Payload):
+    pass
+
+
 class WorkRun(Payload):
     run_id: NonEmpty
     lease_token: NonEmpty
@@ -64,6 +68,7 @@ class CarryRound(WorkRound):
 
 OPERATIONS: dict[str, type[Payload]] = {
     "health": Health,
+    "reconcile_memory": ReconcileMemory,
     "work_run": WorkRun,
     "work_round": WorkRound,
     "carry_round_on": CarryRound,
@@ -204,6 +209,14 @@ def _prepare_claim_resume(service: Any, payload: Claim) -> Work:
 
 def _prepare(payload: Payload) -> Work:
     service = importlib.import_module("agent.service")
+    if isinstance(payload, ReconcileMemory):
+        reconciler = importlib.import_module("agent.reconcile")
+
+        def reconcile() -> None:
+            if reconciler.reconcile_once():
+                raise RuntimeError("Memory reconciliation has incomplete work.")
+
+        return Work(reconcile)
     if isinstance(payload, WorkRun):
         owner = service.prepare_owned_run(payload.run_id, payload.lease_token)
         return Work(

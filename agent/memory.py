@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -159,7 +160,15 @@ class CustomerMemory:
             raise ValueError(f"Invalid memory object: {key}")
         return record
 
-    def save(self, customer_id: str, claim_id: str, text: str, task_id: str) -> None:
+    def save(
+        self,
+        customer_id: str,
+        claim_id: str,
+        text: str,
+        task_id: str,
+        *,
+        before_write: Callable[[], None] | None = None,
+    ) -> None:
         """Stage an immutable generation before backend publication."""
         if not text.strip():
             raise ValueError("Memory text must not be empty.")
@@ -172,6 +181,8 @@ class CustomerMemory:
             "task_id": task_id,
         }
         try:
+            if before_write is not None:
+                before_write()
             self.s3.put_object(
                 Bucket=self.config.object_bucket,
                 Key=key,
@@ -184,13 +195,16 @@ class CustomerMemory:
                 raise
             if self._read(key) != record:
                 raise ValueError("A memory generation cannot be changed.") from error
+        embedding = self._embedding(text)
+        if before_write is not None:
+            before_write()
         self.vectors.put_vectors(
             vectorBucketName=self.config.vector_bucket,
             indexName=self.config.index,
             vectors=[
                 {
                     "key": _digest(f"{key}:{record['version']}"),
-                    "data": {"float32": self._embedding(text)},
+                    "data": {"float32": embedding},
                     "metadata": {
                         "customer_id": customer_id,
                         "claim_id": claim_id,
@@ -352,6 +366,47 @@ def memory_from_env(api: BackendApi | None = None) -> CustomerMemory | None:
     )
 
 
+def _finish_memory_task(
+    api: BackendApi, task_id: str, error: str | None = None
+) -> None:
+    try:
+        api.finish_memory_task(task_id, error)
+    except BackendError as refusal:
+        if refusal.status_code not in {404, 409}:
+            raise
+
+
+def _save_memory_task(
+    api: BackendApi, memory: CustomerMemory, task: dict[str, Any]
+) -> str | None:
+    task_id = str(task["task_id"])
+    claim_id = str(task["claim_id"])
+    try:
+        lease = api.acquire_memory_publisher(claim_id, "summary", task_id)
+    except BackendError as refusal:
+        if refusal.status_code in {404, 409}:
+            return None
+        raise
+    try:
+        try:
+            memory.save(
+                str(task["customer_id"]),
+                claim_id,
+                summary(task["payload"]),
+                task_id,
+                before_write=lambda: api.renew_memory_publisher(
+                    claim_id, "summary", task_id, lease
+                ),
+            )
+        except Exception as error:  # noqa: BLE001
+            _finish_memory_task(api, task_id, str(error))
+            return f"Memory for {claim_id} was not saved: {error}"
+        _finish_memory_task(api, task_id)
+        return None
+    finally:
+        api.release_memory_publisher(claim_id, "summary", task_id, lease)
+
+
 def save_pending(
     api: BackendApi, memory: CustomerMemory, claim_id: str | None = None
 ) -> list[str]:
@@ -360,24 +415,7 @@ def save_pending(
     for task in api.memory_tasks():
         if claim_id is not None and task["claim_id"] != claim_id:
             continue
-        try:
-            memory.save(
-                str(task["customer_id"]),
-                str(task["claim_id"]),
-                summary(task["payload"]),
-                str(task["task_id"]),
-            )
-        except Exception as error:  # noqa: BLE001
-            warnings.append(f"Memory for {task['claim_id']} was not saved: {error}")
-            try:
-                api.finish_memory_task(str(task["task_id"]), str(error))
-            except BackendError as refusal:
-                if refusal.status_code not in {404, 409}:
-                    raise
-        else:
-            try:
-                api.finish_memory_task(str(task["task_id"]))
-            except BackendError as refusal:
-                if refusal.status_code not in {404, 409}:
-                    raise
+        warning = _save_memory_task(api, memory, task)
+        if warning is not None:
+            warnings.append(warning)
     return warnings

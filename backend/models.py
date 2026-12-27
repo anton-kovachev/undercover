@@ -242,6 +242,8 @@ class MemoryCleanupStatus(BaseModel):
     cleanup_id: str
     status: str
     created_at: str
+    attempts: int = 0
+    last_error: str | None = None
 
 
 class Plan(BaseModel):

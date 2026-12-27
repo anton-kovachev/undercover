@@ -464,6 +464,87 @@ class BackendApi:
         """List the pending item-memory snapshots."""
         return self._request("GET", "/api/item-memory-tasks")
 
+    def acquire_memory_publisher(
+        self,
+        claim_id: str,
+        kind: Literal["summary", "items"],
+        publisher_id: str,
+        revision: int | None = None,
+    ) -> str:
+        """Fence a storage write against a concurrent reset cleanup."""
+        response = self._request(
+            "POST",
+            "/api/memory-publishers/lease",
+            {
+                "claim_id": claim_id,
+                "kind": kind,
+                "publisher_id": publisher_id,
+                "revision": revision,
+            },
+        )
+        return str(response["token"])
+
+    def release_memory_publisher(
+        self,
+        claim_id: str,
+        kind: Literal["summary", "items"],
+        publisher_id: str,
+        token: str,
+        revision: int | None = None,
+    ) -> None:
+        """Release a memory publisher lease after its storage calls have stopped."""
+        self._request(
+            "POST",
+            "/api/memory-publishers/release",
+            {
+                "claim_id": claim_id,
+                "kind": kind,
+                "publisher_id": publisher_id,
+                "revision": revision,
+                "token": token,
+            },
+            timeout=30,
+        )
+
+    def renew_memory_publisher(
+        self,
+        claim_id: str,
+        kind: Literal["summary", "items"],
+        publisher_id: str,
+        token: str,
+        revision: int | None = None,
+    ) -> None:
+        """Renew a memory publisher immediately before each external write."""
+        self._request(
+            "POST",
+            "/api/memory-publishers/heartbeat",
+            {
+                "claim_id": claim_id,
+                "kind": kind,
+                "publisher_id": publisher_id,
+                "revision": revision,
+                "token": token,
+            },
+            timeout=30,
+        )
+
+    def memory_cleanup_tasks(self) -> list[JsonObject]:
+        """List pending reset cleanup work."""
+        return self._request("GET", "/api/memory-cleanups")
+
+    def claim_memory_cleanup(self, cleanup_id: str) -> str:
+        """Lease one reset cleanup task."""
+        response = self._request("POST", f"/api/memory-cleanups/{cleanup_id}/lease")
+        return str(response["token"])
+
+    def finish_memory_cleanup(
+        self, cleanup_id: str, token: str, error: str | None = None
+    ) -> None:
+        """Complete cleanup or leave it pending with a safe failure label."""
+        path = f"/api/memory-cleanups/{cleanup_id}/{'failed' if error else 'done'}"
+        body = {"token": token, "error": error} if error else {"token": token}
+        self._request("POST", path, body)
+
     def current_item_memory_task(self, claim_id: str) -> JsonObject | None:
         """Read the authoritative published item revision."""
         return self._request("GET", f"/api/item-memory-tasks/current/{claim_id}")

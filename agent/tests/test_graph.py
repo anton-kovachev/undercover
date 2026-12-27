@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any, cast
 
 import httpx
@@ -114,9 +115,17 @@ def test_rejected_sign_off_resumes_review_and_pays_revised_decision(
 
     class MemoryStub:
         def save(
-            self, customer_id: str, claim_id: str, text: str, task_id: str
+            self,
+            customer_id: str,
+            claim_id: str,
+            text: str,
+            task_id: str,
+            *,
+            before_write: Callable[[], None] | None = None,
         ) -> None:
             del customer_id, claim_id, task_id
+            if before_write is not None:
+                before_write()
             saved_memory.append(text)
 
     monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: MemoryStub())
@@ -301,9 +310,17 @@ def test_paid_interrupted_claim_finishes_pending_memory_once(
 
     class MemoryStub:
         def save(
-            self, customer_id: str, claim_id: str, text: str, task_id: str
+            self,
+            customer_id: str,
+            claim_id: str,
+            text: str,
+            task_id: str,
+            *,
+            before_write: Callable[[], None] | None = None,
         ) -> None:
             del task_id
+            if before_write is not None:
+                before_write()
             saved.append((customer_id, claim_id, text))
 
     monkeypatch.setattr(graph_module, "memory_from_env", lambda _api: MemoryStub())

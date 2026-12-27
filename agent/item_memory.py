@@ -4,6 +4,7 @@ import json
 import math
 import os
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -133,6 +134,11 @@ def _encoded(value: object) -> bytes:
     ).encode("utf-8")
 
 
+def _before_write(callback: Callable[[], None] | None) -> None:
+    if callback is not None:
+        callback()
+
+
 class ItemMemory:
     """Write immutable item snapshots and publish them with an S3 condition."""
 
@@ -169,7 +175,12 @@ class ItemMemory:
             raise ValueError("Invalid item memory manifest.")
         return value, str(result["ETag"])
 
-    def _remove_retired(self, prefix: str, manifest: dict[str, Any]) -> None:
+    def _remove_retired(
+        self,
+        prefix: str,
+        manifest: dict[str, Any],
+        before_write: Callable[[], None] | None = None,
+    ) -> None:
         retired = manifest.get("retired")
         if retired is None:
             return
@@ -186,12 +197,14 @@ class ItemMemory:
             raise ValueError("Invalid retired item snapshot.")
         keys = [f"{prefix}/{version}/{position}.json" for position in range(count)]
         for start in range(0, len(keys), 500):
+            _before_write(before_write)
             self.vectors.delete_vectors(
                 vectorBucketName=self.config.memory.vector_bucket,
                 indexName=self.config.index,
                 keys=[_digest(key) for key in keys[start : start + 500]],
             )
         for key in keys:
+            _before_write(before_write)
             self.s3.delete_object(Bucket=self.config.memory.object_bucket, Key=key)
 
     @staticmethod
@@ -367,6 +380,7 @@ class ItemMemory:
         items: list[ClaimedItem],
         *,
         revision: int | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> None:
         """Save every occurrence and publish the snapshot only after indexing."""
         prefix = self.prefix(customer_id, claim_id)
@@ -382,7 +396,7 @@ class ItemMemory:
                 or previous.get("claim_id") != claim_id
             ):
                 raise ValueError("Item memory manifest does not match the claim.")
-            self._remove_retired(prefix, previous)
+            self._remove_retired(prefix, previous, before_write)
             if self._existing_snapshot(previous, revision, content_hash):
                 current_revision = previous.get("revision")
                 if (
@@ -394,6 +408,7 @@ class ItemMemory:
                     )
                 ):
                     previous["revision"] = revision
+                    _before_write(before_write)
                     self.s3.put_object(
                         Bucket=self.config.memory.object_bucket,
                         Key=manifest_key,
@@ -414,10 +429,13 @@ class ItemMemory:
                 "version": version,
                 **item.model_dump(mode="json"),
             }
+            if revision is not None:
+                record["revision"] = revision
             text = (
                 f"Description: {item.description}; category: {item.category}; "
                 f"claimed amount: {item.amount}"
             )
+            _before_write(before_write)
             self.s3.put_object(
                 Bucket=self.config.memory.object_bucket,
                 Key=key,
@@ -425,13 +443,15 @@ class ItemMemory:
                 ContentType="application/json",
                 IfNoneMatch="*",
             )
+            embedding = self.embedding.embed(text)
+            _before_write(before_write)
             self.vectors.put_vectors(
                 vectorBucketName=self.config.memory.vector_bucket,
                 indexName=self.config.index,
                 vectors=[
                     {
                         "key": _digest(key),
-                        "data": {"float32": self.embedding.embed(text)},
+                        "data": {"float32": embedding},
                         "metadata": {
                             "customer_id": customer_id,
                             "claim_id": claim_id,
@@ -441,6 +461,7 @@ class ItemMemory:
                             "object_key": key,
                             "version": version,
                             "record_hash": _digest(_encoded(record).decode("utf-8")),
+                            **({"revision": revision} if revision is not None else {}),
                         },
                     }
                 ],
@@ -455,6 +476,7 @@ class ItemMemory:
         }
         if revision is not None:
             manifest["revision"] = revision
+        _before_write(before_write)
         if previous is not None:
             manifest["retired"] = {
                 "version": previous["version"],
@@ -467,7 +489,7 @@ class ItemMemory:
             ContentType="application/json",
             **condition,
         )
-        self._remove_retired(prefix, manifest)
+        self._remove_retired(prefix, manifest, before_write)
 
 
 def item_memory_from_env(api: BackendApi | None = None) -> ItemMemory | None:

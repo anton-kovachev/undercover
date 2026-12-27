@@ -75,7 +75,18 @@ CREATE TABLE IF NOT EXISTS memory_cleanup_tasks (
     summary_task_ids TEXT NOT NULL,
     item_revision INTEGER,
     status TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    lease_token TEXT,
+    lease_until DOUBLE PRECISION
+);
+CREATE TABLE IF NOT EXISTS memory_publish_leases (
+    claim_id TEXT NOT NULL REFERENCES claims (claim_id),
+    publisher_id TEXT NOT NULL,
+    lease_token TEXT NOT NULL,
+    expires_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (claim_id, publisher_id)
 );
 CREATE TABLE IF NOT EXISTS item_memory_tasks (
     claim_id TEXT PRIMARY KEY REFERENCES claims (claim_id),
@@ -696,6 +707,12 @@ CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
     + CONTEXT_TABLES
     + "\nALTER TABLE item_memory_tasks "
     "ADD COLUMN IF NOT EXISTS screened_fingerprint TEXT NOT NULL DEFAULT '';"
+    "\nALTER TABLE memory_cleanup_tasks "
+    "ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;"
+    "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS last_error TEXT;"
+    "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS lease_token TEXT;"
+    "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS "
+    "lease_until DOUBLE PRECISION;"
 )
 
 
@@ -750,15 +767,7 @@ class Database:
 
     def _ensure_claim_columns(self) -> None:
         """Add columns introduced after a local database was first created."""
-        item_columns = {
-            str(row["name"])
-            for row in self._connection.execute("PRAGMA table_info(item_memory_tasks)")
-        }
-        if "screened_fingerprint" not in item_columns:
-            self._connection.execute(
-                "ALTER TABLE item_memory_tasks ADD COLUMN "
-                "screened_fingerprint TEXT NOT NULL DEFAULT ''"
-            )
+        self._ensure_memory_cleanup_columns()
         columns = {
             str(row["name"])
             for row in self._connection.execute("PRAGMA table_info(claims)")
@@ -829,6 +838,36 @@ class Database:
                 "ADD COLUMN configuration_version INTEGER NOT NULL DEFAULT 1"
             )
         self._ensure_coordination_columns(run_columns)
+
+    def _ensure_memory_cleanup_columns(self) -> None:
+        """Add memory task and cleanup lease columns to older databases."""
+        item_columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(item_memory_tasks)")
+        }
+        if "screened_fingerprint" not in item_columns:
+            self._connection.execute(
+                "ALTER TABLE item_memory_tasks ADD COLUMN "
+                "screened_fingerprint TEXT NOT NULL DEFAULT ''"
+            )
+        cleanup_columns = {
+            str(row["name"])
+            for row in self._connection.execute(
+                "PRAGMA table_info(memory_cleanup_tasks)"
+            )
+        }
+        cleanup_additions = {
+            "attempts": "INTEGER NOT NULL DEFAULT 0",
+            "last_error": "TEXT",
+            "lease_token": "TEXT",
+            "lease_until": "REAL",
+        }
+        for name, definition in cleanup_additions.items():
+            if name not in cleanup_columns:
+                self._connection.execute(
+                    f"ALTER TABLE memory_cleanup_tasks ADD COLUMN {name} "  # noqa: S608
+                    f"{definition}"
+                )
 
     def _ensure_coordination_columns(self, run_columns: set[str]) -> None:
         if "concurrency" not in run_columns:

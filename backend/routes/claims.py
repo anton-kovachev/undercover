@@ -1,7 +1,11 @@
 """Reads of the claims queue and of single claims."""
 
+import logging
+import os
+
 from fastapi import APIRouter, HTTPException
 
+from backend import invocation
 from backend.dependencies import (
     ClaimsDep,
     CurrentHandlerDep,
@@ -20,6 +24,19 @@ from backend.models import (
 )
 
 router = APIRouter(prefix="/api/claims")
+logger = logging.getLogger(__name__)
+
+
+def _trigger_runtime_cleanup() -> None:
+    if not os.getenv("UNDERCOVER_AGENT_RUNTIME"):
+        return
+    try:
+        invocation.invoke_agent({"operation": "reconcile_memory"})
+    except (invocation.AgentDeliveryError, invocation.AgentDeliveryUncertain) as error:
+        logger.warning(
+            "Memory cleanup remains queued after Runtime trigger failure (%s)",
+            type(error).__name__,
+        )
 
 
 @router.get("", operation_id="list_claims")
@@ -56,6 +73,8 @@ def reset_claims(
     """Reset selected or all active, decided and errored claims."""
     _require_action_handler(current)
     selected = workflow.reset_claims(request.claim_ids)
+    if selected:
+        _trigger_runtime_cleanup()
     return ResetClaimsResponse(
         reset_claim_ids=selected,
         memory_cleanup="pending" if selected else "not_required",
@@ -68,7 +87,9 @@ def reset_claim(
 ) -> ClaimReset:
     """Reset one active, decided or errored claim to its initial state."""
     _require_action_handler(current)
-    return ClaimReset(**workflow.reset_claim(claim_id).model_dump())
+    claim = workflow.reset_claim(claim_id)
+    _trigger_runtime_cleanup()
+    return ClaimReset(**claim.model_dump())
 
 
 @router.get("/{claim_id}/memory-cleanup", operation_id="claim_memory_cleanup")
@@ -77,7 +98,8 @@ def claim_memory_cleanup(
 ) -> list[MemoryCleanupStatus]:
     """List physical memory cleanup work for a claim."""
     rows = db.fetch_all(
-        "SELECT cleanup_id, status, created_at FROM memory_cleanup_tasks "
+        "SELECT cleanup_id, status, created_at, attempts, last_error "
+        "FROM memory_cleanup_tasks "
         "WHERE claim_id = ? ORDER BY created_at, cleanup_id",
         (claim_id,),
     )
