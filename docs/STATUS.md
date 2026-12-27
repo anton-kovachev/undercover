@@ -2,24 +2,61 @@
 
 ## Bug-fix plan (in progress)
 
-Reset now invalidates existing item-memory tasks, making their published
-revisions unavailable and rejecting stale acknowledgements. A later screened
-claim can queue a newer revision. A reset marker prevents legacy summary
-fallback, and reset interrupts any running item backfill by revoking its
-lease; the operator may restart it. Each new reset records pending cleanup in
-the database, reports it in the reset response, and exposes it to handlers at
-`GET /api/claims/{id}/memory-cleanup`. There is no cleanup worker yet, so
-objects and vectors remain and pending records do not progress. Earlier
-resets have no cleanup record and need separate reconciliation. The other
-bug-fix plan phases remain unimplemented; do not treat this change as
-completing the reset requirement or as rollout approval. Updated backend and
-agent readers must be rolled out together so older readers do not bypass the
-marker.
-`npm run check` passed Python checks (504 tests, 17 skips), TypeScript,
-server and context checks, then stopped at the Runtime package test because
-the existing local `runtime/policy.json` grants do not match its empty-policy
-expectation; the component and browser checks did not run. A separate
-disposable PostgreSQL rollback/reopen regression passed for the cleanup records.
+Reset invalidates old summary/item publications, revokes the backfill lease,
+and transactionally records selected customer, summary task IDs and item
+revision in a cleanup outbox. The API reports cleanup as pending and handlers
+can inspect `GET /api/claims/{id}/memory-cleanup`. Publisher leases are
+renewed before each external write; reset cleanup waits for active publishers
+and blocks newer writes until it finishes. Old workers cannot renew after
+reset, and stale acknowledgements remain fenced.
+
+`uv run -m agent.reconcile` processes cleanup locally. Runtime deployments can
+receive the `reconcile_memory` operation, triggered after reset and publisher
+release when `UNDERCOVER_AGENT_RUNTIME` is configured. Cleanup deletes only
+the selected claim's versioned S3 objects, legacy summary key, and matching
+S3 Vectors; it paginates results, batches deletes and leaves partial or
+unidentifiable cleanup pending with a safe error label. A later reconciler run
+retries pending work. There is no periodic Runtime retry; invoke reconciliation
+again if it fails or its lease expires. Cleanup and embedding operations may
+incur AWS request charges.
+
+To retry against a deployed AgentCore Runtime manually, run from its configured
+AgentCore project directory:
+
+```sh
+agentcore invoke --runtime agent --payload '{"operation":"reconcile_memory"}'
+```
+
+The AgentCore role synthesis includes S3 version list/read/delete permissions
+and S3 Vectors `ListVectors`, scoped to the configured memory bucket, claim
+object prefixes and indexes. This is verified offline only; no AWS resource
+was created, changed or deployed. Older item data whose generation cannot be
+identified safely remains pending for operator review. Updates to the backend
+and agent must be rolled out together; old readers could bypass reset markers.
+
+Static-export detail routes now use the queue export as a shell only for
+arbitrary claim/evaluation paths; missing assets and unknown API routes keep
+their 404 behavior. Activity, progress and scoreboard deep links, refresh and
+browser history are covered by `npm run e2e:static`, including light/dark mode
+at a narrow viewport. The improver client preserves HTTP status and
+sanitized request/body-shape context for malformed error responses. The
+provided Runtime trace identifies a failed stop check fetching the round, but
+its final HTTP status/body and the separate capability-release cause are not
+available; the original incident's root cause is not claimed as fixed.
+
+Verification: `npm run check:python` passed (519 tests, 17 skipped, 85.72%
+coverage), and `npm run check:ts` passed (115 Vitest tests). The full
+`npm run check` then stopped in the Runtime package tests: the static-policy
+test `static policy does not grant broad Gateway access` expects an empty
+policy, but the existing local `runtime/policy.json` contains policy
+statements. The file was already modified and is preserved; do not replace it
+just to make the test pass. Cypress (8), standard Playwright
+(23), durable Playwright (2), static-export Playwright (7), the dashboard
+build, Lambda packaging (38.44 MiB), and focused Runtime IAM helper tests (3)
+passed separately. Server and context imports also passed. PostgreSQL
+integration tests were skipped because `POSTGRES_INTEGRATION_TEST_URL` is
+unset. Live Gateway, S3, S3 Vectors, Runtime and deployment behavior remain
+unverified.
 
 AWS Gateway and memory clients default to `eu-north-1`; set `AWS_REGION` to
 use another region consistently. Changing the setting does not move existing

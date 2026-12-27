@@ -6,16 +6,24 @@ authorize deployment, AWS resource changes, or resets of live claims.
 
 ## Implementation progress
 
-The reset path now invalidates an existing item-memory revision and rejects
-acknowledgements for it. A later screened run can queue a higher revision.
-Reset also records a durable marker that prevents legacy summaries from
-reappearing, and revokes an in-flight backfill lease before changing claims.
-Reset also records pending cleanup work transactionally, including the customer,
-summary task IDs and item revision. Reset responses report pending cleanup,
-and handlers can inspect `GET /api/claims/{id}/memory-cleanup`. There is no
-cleanup worker yet: these records do not delete objects or vectors and remain
-pending. Resets completed before this change have no such cleanup record.
-This is only part of Phase 2; all phases and their criteria remain open.
+Phases 1 and 4 are implemented and covered by the built-export Playwright
+regressions. The improver client now handles missing, malformed and non-JSON
+error bodies without exposing their contents; the original Runtime incident's
+HTTP status/detail and the separate release failure cause are still
+unavailable, so no root cause is claimed.
+
+Reset invalidates old summary and item generations, records a cleanup outbox
+entry in the reset transaction, and fences publishers with renewable backend
+leases. A local reconciler and the AgentCore `reconcile_memory` operation
+delete selected versioned S3 objects and S3 Vectors only; failure labels remain
+visible and retryable. Reset and publisher-release routes trigger Runtime
+reconciliation when configured. There is no periodic Runtime retry; operators
+can invoke reconciliation again, and the local command is
+`uv run -m agent.reconcile`. Older item artifacts without enough generation
+metadata are left pending rather than guessed at. Runtime IAM synthesis now
+includes version-specific S3 access and `ListVectors`, but live AWS behavior
+has not been verified. Disposable PostgreSQL tests were skipped because
+`POSTGRES_INTEGRATION_TEST_URL` is not configured.
 
 ## Findings and scope
 
@@ -72,13 +80,13 @@ details from assumptions, without changing production claims.
 
 Success criteria:
 
-- [ ] Reproduction tests record expected versus actual route, page content and
+- [x] Reproduction tests record expected versus actual route, page content and
   response for each reported navigation failure against the static host.
-- [ ] A test fixture demonstrates that reset leaves selected claim memories or
+- [x] A test fixture demonstrates that reset leaves selected claim memories or
   pending item state behind, without accessing AWS.
-- [ ] The actual exception status/detail and release failure are recorded
+- [x] The actual exception status/detail and release failure are recorded
   safely, or explicitly marked unavailable; no unverified cause is asserted.
-- [ ] No production state, AWS resources or unrelated local changes are
+- [x] No production state, AWS resources or unrelated local changes are
   modified; no credentials appear in tests, logs or the plan.
 
 ## Phase 2: Fence reset and queue memory cleanup
@@ -109,13 +117,13 @@ publisher must not restore a reset claim's memories.
 
 Success criteria:
 
-- [ ] Single and bulk reset atomically invalidate only selected claims and
+- [x] Single and bulk reset atomically invalidate only selected claims and
   persist recoverable cleanup work; an invalid bulk selection rolls back.
-- [ ] Old summary and item results are unavailable immediately, even when a
+- [x] Old summary and item results are unavailable immediately, even when a
   pre-reset worker completes late or a legacy object exists.
-- [ ] Tests demonstrate that new-generation data and unselected claims are
+- [x] Tests demonstrate that new-generation data and unselected claims are
   unaffected by delayed old-generation tasks or repeated resets.
-- [ ] Restarting the process preserves pending cleanup, and a handler can
+- [x] Restarting the process preserves pending cleanup, and a handler can
   distinguish pending or failed cleanup from completed cleanup.
 - [ ] Focused repository/API and disposable PostgreSQL concurrency tests pass.
 
@@ -145,10 +153,10 @@ and cannot rely on the request process remaining alive.
 
 Success criteria:
 
-- [ ] Stub S3 and S3 Vectors integration tests verify exact keys for summaries,
+- [x] Stub S3 and S3 Vectors integration tests verify exact keys for summaries,
   items, legacy data, pagination and partial failures; no unrelated key is
   deleted.
-- [ ] A restarted reconciler completes a partially failed cleanup without
+- [x] A restarted reconciler completes a partially failed cleanup without
   duplicate effects; an in-flight old publisher cannot resurrect a visible
   memory or leave an untracked artifact after cleanup is declared complete.
 - [ ] A claim reset followed by a new claim run retains its new memories after
@@ -179,15 +187,15 @@ Next.js cannot hydrate a dynamically generated detail route.
 
 Success criteria:
 
-- [ ] Direct load and refresh of `/claims/CLM-1001` stay on that claim and show
+- [x] Direct load and refresh of `/claims/CLM-1001` stay on that claim and show
   its details; arbitrary non-prebuilt claim IDs and evaluation copies work too.
-- [ ] Both Activity and Claim Progress links open the intended claim; browser
+- [x] Both Activity and Claim Progress links open the intended claim; browser
   back and forward return to the expected view.
-- [ ] A scoreboard evaluation link opens the correct evaluation, survives
+- [x] A scoreboard evaluation link opens the correct evaluation, survives
   refresh, and its comparison claim link opens the correct copy.
-- [ ] Unknown API routes return JSON 404; missing assets are not replaced with
+- [x] Unknown API routes return JSON 404; missing assets are not replaced with
   the queue HTML; unknown claim/evaluation IDs show an appropriate error.
-- [ ] Static-export Playwright, relevant component and backend tests pass.
+- [x] Static-export Playwright, relevant component and backend tests pass.
 
 ## Phase 5: Diagnose and fix improvement evaluation failure
 
@@ -214,13 +222,13 @@ ownership or retry behavior without a reproduced failure.
 
 Success criteria:
 
-- [ ] A regression test reproduces the identified error and passes after the
+- [x] A regression test reproduces the identified error and passes after the
   fix; if evidence is unavailable, the limitation is explicitly recorded.
-- [ ] Failure and release diagnostics identify the operation and status safely
+- [x] Failure and release diagnostics identify the operation and status safely
   without exposing credentials or tokens.
 - [ ] Stop, budget, cancellation, ownership and concurrent evaluation tests pass
   with no orphaned active work falsely reported as completed.
-- [ ] An isolated improvement-round integration test completes with stub
+- [x] An isolated improvement-round integration test completes with stub
   models and backend services; no real model call is made.
 
 ## Phase 6: Integrated verification and rollout handoff
@@ -247,11 +255,11 @@ Why: these fixes cross the backend, dashboard, memory and Runtime boundaries.
 
 Success criteria:
 
-- [ ] Full checks and packaged-dashboard browser regressions pass, or any
+- [x] Full checks and packaged-dashboard browser regressions pass, or any
   blocker is documented with its exact output and scope.
 - [ ] PostgreSQL concurrency cases and offline Runtime/package checks pass;
   any skipped live AWS checks are clearly identified.
-- [ ] `docs/STATUS.md` records tested behavior, asynchronous cleanup semantics,
+- [x] `docs/STATUS.md` records tested behavior, asynchronous cleanup semantics,
   known limitations and the coordinated rollout requirements.
-- [ ] No live claim reset, deployment, AWS resource change or external model
+- [x] No live claim reset, deployment, AWS resource change or external model
   execution occurs without separate authorization.
