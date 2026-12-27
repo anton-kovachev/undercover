@@ -33,6 +33,7 @@ from backend.routes import (
     item_backfill,
     item_memory,
     memory,
+    memory_cleanup,
     reference,
     usage,
     workflow,
@@ -53,18 +54,35 @@ from backend.workflow import WorkflowError
 
 
 class DashboardFiles(StaticFiles):
-    """Serve the dashboard shell for client-side routes not built as files."""
+    """Serve exported pages and the client route shell for dynamic details."""
+
+    DYNAMIC_DETAIL_SEGMENTS = 2
 
     async def get_response(self, path: str, scope: Scope) -> Response:
-        try:
-            response = await super().get_response(path, scope)
-        except StarletteHTTPException as error:
-            if error.status_code != HTTPStatus.NOT_FOUND:
-                raise
-            response = Response(status_code=HTTPStatus.NOT_FOUND)
-        if response.status_code == HTTPStatus.NOT_FOUND:
+        route = path.rstrip("/")
+        if route:
+            try:
+                page = await super().get_response(f"{route}.html", scope)
+            except StarletteHTTPException as error:
+                if error.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+            else:
+                if page.status_code != HTTPStatus.NOT_FOUND:
+                    return page
+
+        if self._is_dynamic_detail(route):
             return await super().get_response("index.html", scope)
-        return response
+        return await super().get_response(path, scope)
+
+    @staticmethod
+    def _is_dynamic_detail(path: str) -> bool:
+        """Return whether a missing path is a claim or evaluation detail URL."""
+        parts = path.split("/")
+        return (
+            len(parts) == DashboardFiles.DYNAMIC_DETAIL_SEGMENTS
+            and parts[0] in {"claims", "scoreboard"}
+            and bool(parts[1])
+        )
 
 
 def create_app(  # noqa: C901, PLR0915
@@ -121,6 +139,8 @@ def create_app(  # noqa: C901, PLR0915
     app.include_router(reference.router)
     app.include_router(workflow.router)
     app.include_router(memory.router)
+    app.include_router(memory_cleanup.cleanup_router)
+    app.include_router(memory_cleanup.publisher_router)
     app.include_router(item_backfill.router)
     app.include_router(item_memory.router)
     app.include_router(agent.bulk_router)

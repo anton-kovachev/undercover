@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { api } from "../lib/api";
 import type { EvaluationSetLabel } from "../lib/types";
@@ -161,9 +160,9 @@ export function ScoreboardView() {
               {evaluations.map((evaluation) => (
                 <tr key={evaluation.evaluation_id}>
                   <td>
-                    <Link href={`/scoreboard/${evaluation.evaluation_id}`}>
+                    <a href={`/scoreboard/${evaluation.evaluation_id}`}>
                       {evaluation.evaluation_id}
-                    </Link>
+                    </a>
                   </td>
                   <td>{evaluation.set_label}</td>
                   <td>

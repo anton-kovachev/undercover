@@ -22,6 +22,7 @@
     "check:ts": "prettier --check -u dashboard e2e e2e-durable scripts *.config.* && eslint dashboard e2e e2e-durable scripts *.config.* && tsc && vitest run --root dashboard --coverage",
     "e2e": "playwright test",
     "e2e:durable": "playwright test --config=playwright.durable.config.ts",
+    "e2e:static": "node scripts/build-dashboard-static-test.mjs && playwright test --config=playwright.static.config.ts",
     "dev:demo": "concurrently -k -n backend,dashboard \"uv run -m uvicorn backend.demo_app:app --reload --reload-dir backend --reload-dir agent\" npm:dev:dashboard",
     "dev:development": "node scripts/with-env.mjs development npm run dev",
     "build": "node scripts/build-dashboard.mjs && node scripts/move-dashboard-export.mjs",

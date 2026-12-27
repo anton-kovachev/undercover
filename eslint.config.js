@@ -66,7 +66,7 @@ export default defineConfig(
     extends: [vitest.configs.recommended],
   },
   {
-    files: ["e2e/**/*.ts", "e2e-durable/**/*.ts"],
+    files: ["e2e/**/*.ts", "e2e-durable/**/*.ts", "e2e-static/**/*.ts"],
     extends: [playwright.configs["flat/recommended"]],
   },
   prettier,

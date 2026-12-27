@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
 import { api } from "../../../lib/api";
 import { useFetch } from "../../../lib/useFetch";
 
-export default function ScoreboardDetailPage() {
-  const params = useParams<{ id: string }>();
+export default function ScoreboardDetailPage({
+  evaluationId,
+}: Readonly<{ evaluationId: string }>) {
   const { data: evaluation, error } = useFetch(() =>
-    api.getEvaluation(params.id),
+    api.getEvaluation(evaluationId),
   );
 
   if (error) {
@@ -81,9 +81,9 @@ export default function ScoreboardDetailPage() {
             {evaluation.claims.map((claim) => (
               <tr key={claim.copy_claim_id}>
                 <td>
-                  <Link href={`/claims/${claim.copy_claim_id}`}>
+                  <a href={`/claims/${claim.copy_claim_id}`}>
                     {claim.copy_claim_id}
-                  </Link>
+                  </a>
                 </td>
                 <td>{claim.handler_decision}</td>
                 <td>{claim.agent_decision ?? "refer"}</td>

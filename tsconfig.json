@@ -10,7 +10,14 @@
     "skipLibCheck": true,
     "types": ["node", "cypress"]
   },
-  "include": ["dashboard", "e2e", "e2e-durable", "scripts", "*.config.ts"],
+  "include": [
+    "dashboard",
+    "e2e",
+    "e2e-durable",
+    "e2e-static",
+    "scripts",
+    "*.config.ts"
+  ],
   "exclude": [
     "node_modules",
     "dashboard/.next",

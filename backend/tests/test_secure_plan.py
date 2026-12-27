@@ -1,5 +1,6 @@
 """Focused tests for the secure deployment boundary."""
 
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, cast
 
@@ -113,15 +114,42 @@ def test_lambda_database_connection_is_fresh_and_unprepared(
     assert all(call["options"] == "-c search_path=undercover" for call in calls)
 
 
-def test_dashboard_files_fall_back_to_index_for_client_routes(tmp_path: Path) -> None:
-    """Static hosting returns the SPA shell for a client-side route."""
+def test_dashboard_files_serve_exported_pages_and_dynamic_detail_shell(
+    tmp_path: Path,
+) -> None:
+    """Static hosting serves built routes and the shell only for detail IDs."""
     (tmp_path / "index.html").write_text("<html>UnderCover</html>", encoding="utf-8")
+    (tmp_path / "instructions.html").write_text(
+        "<html>Instructions</html>", encoding="utf-8"
+    )
+    (tmp_path / "claims").mkdir()
+    (tmp_path / "claims" / "CLM-1001.html").write_text(
+        "<html>Claim page</html>", encoding="utf-8"
+    )
     app = FastAPI()
     app.mount("/", DashboardFiles(directory=tmp_path, html=True))
 
     with TestClient(app) as client:
         assert client.get("/").text == "<html>UnderCover</html>"
-        assert client.get("/claims/CLM-1001").text == "<html>UnderCover</html>"
+        assert client.get("/instructions").text == "<html>Instructions</html>"
+        assert client.get("/claims/CLM-1001").text == "<html>Claim page</html>"
+        assert client.get("/claims/EVAL-COPY-1").text == "<html>UnderCover</html>"
+        assert client.get("/scoreboard/EVAL-1/").text == "<html>UnderCover</html>"
+
+
+def test_dashboard_files_do_not_mask_missing_files_or_unknown_routes(
+    tmp_path: Path,
+) -> None:
+    """Missing assets and unrelated paths remain HTTP 404 responses."""
+    (tmp_path / "index.html").write_text("<html>UnderCover</html>", encoding="utf-8")
+    app = FastAPI()
+    app.mount("/", DashboardFiles(directory=tmp_path, html=True))
+
+    with TestClient(app) as client:
+        for path in ("/_next/static/missing.js", "/unknown/path"):
+            response = client.get(path)
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert response.text != "<html>UnderCover</html>"
 
 
 def test_server_auth_settings_use_the_documented_supabase_variables() -> None:
