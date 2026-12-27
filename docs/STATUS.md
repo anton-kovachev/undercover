@@ -10,6 +10,15 @@ renewed before each external write; reset cleanup waits for active publishers
 and blocks newer writes until it finishes. Old workers cannot renew after
 reset, and stale acknowledgements remain fenced.
 
+The reset failure `column "summary_task_ids" ... does not exist` came from an
+older PostgreSQL `memory_cleanup_tasks` table: `CREATE TABLE IF NOT EXISTS`
+does not add columns to a table that already exists. Startup now adds the
+missing `summary_task_ids` and `item_revision` columns before serving requests.
+Restart the backend to run this schema migration. Older outbox rows that
+predate the generation snapshot remain pending: the reconciler refuses to
+guess which artifacts they belong to, so an operator must review them rather
+than allowing cleanup to delete unrelated or newer memory.
+
 `uv run -m agent.reconcile` processes cleanup locally. Runtime deployments can
 receive the `reconcile_memory` operation, triggered after reset and publisher
 release when `UNDERCOVER_AGENT_RUNTIME` is configured. Cleanup deletes only

@@ -343,6 +343,25 @@ def test_unknown_old_manifest_blocks_cleanup_instead_of_reporting_success() -> N
     assert old_key in objects.versions
 
 
+def test_cleanup_refuses_legacy_outbox_without_generation_metadata() -> None:
+    objects = VersionedObjects()
+    memory = CustomerMemory(memory_config(), objects, PagedVectors([]), None)
+
+    with pytest.raises(RuntimeError, match="generation metadata is unavailable"):
+        cleanup_task(
+            memory,
+            None,
+            {
+                "customer_id": "CUS-3001",
+                "claim_id": "CLM-1001",
+                "summary_task_ids": None,
+                "item_revision": None,
+            },
+        )
+
+    assert objects.versions == {}
+
+
 def test_reconcile_retries_a_partial_cleanup_in_a_later_run(
     client: TestClient,
     db: Database,

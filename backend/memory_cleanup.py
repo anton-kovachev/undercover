@@ -21,7 +21,7 @@ class MemoryCleanupTask(BaseModel):
     cleanup_id: str
     claim_id: str
     customer_id: str
-    summary_task_ids: list[str]
+    summary_task_ids: list[str] | None
     item_revision: int | None
     status: str
     created_at: str
@@ -253,11 +253,15 @@ class MemoryCleanupRepository:
 
     @staticmethod
     def _task(row: Any) -> MemoryCleanupTask:  # noqa: ANN401
-        summary_task_ids = json.loads(row["summary_task_ids"])
-        if not isinstance(summary_task_ids, list) or not all(
-            isinstance(task_id, str) for task_id in summary_task_ids
-        ):
-            raise ValueError("Invalid memory cleanup task IDs.")
+        stored_task_ids = row["summary_task_ids"]
+        if stored_task_ids is None:
+            summary_task_ids = None
+        else:
+            summary_task_ids = json.loads(stored_task_ids)
+            if not isinstance(summary_task_ids, list) or not all(
+                isinstance(task_id, str) for task_id in summary_task_ids
+            ):
+                raise ValueError("Invalid memory cleanup task IDs.")
         return MemoryCleanupTask(
             cleanup_id=row["cleanup_id"],
             claim_id=row["claim_id"],

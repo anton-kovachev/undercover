@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from agent.api import BackendApi, BackendError
 from backend.claims import now
 from backend.database import Database
+from backend.memory_cleanup import MemoryCleanupRepository
 
 CLAIM_ID = "CLM-1001"
 
@@ -130,7 +131,7 @@ def test_cleanup_failure_rejects_raw_diagnostics(
     assert response.status_code == 422
 
 
-def test_existing_cleanup_records_gain_retry_and_lease_columns(
+def test_existing_cleanup_records_gain_retry_and_payload_columns(
     tmp_path: Path,
 ) -> None:
     path = str(tmp_path / "existing.sqlite")
@@ -139,14 +140,13 @@ def test_existing_cleanup_records_gain_retry_and_lease_columns(
     database.execute(
         "CREATE TABLE memory_cleanup_tasks ("
         "cleanup_id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, "
-        "customer_id TEXT NOT NULL, summary_task_ids TEXT NOT NULL, "
-        "item_revision INTEGER, status TEXT NOT NULL, created_at TEXT NOT NULL)"
+        "customer_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)"
     )
     database.execute(
         "INSERT INTO memory_cleanup_tasks "
-        "(cleanup_id, claim_id, customer_id, summary_task_ids, item_revision, "
-        "status, created_at) VALUES (?, ?, ?, ?, NULL, 'pending', ?)",
-        ("CLEAN-REOPEN", "CLM-1001", "CUS-3001", "[]", now()),
+        "(cleanup_id, claim_id, customer_id, status, created_at) "
+        "VALUES (?, ?, ?, 'pending', ?)",
+        ("CLEAN-REOPEN", "CLM-1001", "CUS-3001", now()),
     )
     database.close()
 
@@ -156,13 +156,15 @@ def test_existing_cleanup_records_gain_retry_and_lease_columns(
         for row in migrated.fetch_all("PRAGMA table_info(memory_cleanup_tasks)")
     }
     task = migrated.fetch_one(
-        "SELECT status, attempts FROM memory_cleanup_tasks WHERE cleanup_id = ?",
+        "SELECT status, attempts, summary_task_ids, item_revision "
+        "FROM memory_cleanup_tasks WHERE cleanup_id = ?",
         ("CLEAN-REOPEN",),
     )
-    migrated.close()
 
     assert {
         "attempts",
+        "summary_task_ids",
+        "item_revision",
         "last_error",
         "lease_token",
         "lease_until",
@@ -170,3 +172,7 @@ def test_existing_cleanup_records_gain_retry_and_lease_columns(
     assert task is not None
     assert task["status"] == "pending"
     assert task["attempts"] == 0
+    assert task["summary_task_ids"] is None
+    assert task["item_revision"] is None
+    assert MemoryCleanupRepository(migrated).pending()[0].summary_task_ids is None
+    migrated.close()

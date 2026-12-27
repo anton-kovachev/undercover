@@ -376,11 +376,16 @@ def cleanup_task(
     """Remove only artifacts that belong to one reset generation."""
     customer_id = str(task["customer_id"])
     claim_id = str(task["claim_id"])
+    task_ids = task.get("summary_task_ids")
+    if not isinstance(task_ids, list) or not all(
+        isinstance(task_id, str) for task_id in task_ids
+    ):
+        raise RuntimeError("Summary generation metadata is unavailable.")
     _summary_cleanup(
         memory,
         customer_id,
         claim_id,
-        [str(task_id) for task_id in task["summary_task_ids"]],
+        task_ids,
     )
     revision = task.get("item_revision")
     if revision is not None:

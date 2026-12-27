@@ -24,3 +24,14 @@ def test_postgres_schema_creates_all_application_tables() -> None:
         "claim_harness",
     ):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in POSTGRES_SCHEMA
+
+
+def test_postgres_schema_adds_memory_cleanup_payload_columns() -> None:
+    assert (
+        "ALTER TABLE memory_cleanup_tasks "
+        "ADD COLUMN IF NOT EXISTS summary_task_ids TEXT;"
+    ) in POSTGRES_SCHEMA
+    assert (
+        "ALTER TABLE memory_cleanup_tasks "
+        "ADD COLUMN IF NOT EXISTS item_revision INTEGER;"
+    ) in POSTGRES_SCHEMA

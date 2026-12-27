@@ -709,6 +709,10 @@ CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
     "ADD COLUMN IF NOT EXISTS screened_fingerprint TEXT NOT NULL DEFAULT '';"
     "\nALTER TABLE memory_cleanup_tasks "
     "ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;"
+    "\nALTER TABLE memory_cleanup_tasks "
+    "ADD COLUMN IF NOT EXISTS summary_task_ids TEXT;"
+    "\nALTER TABLE memory_cleanup_tasks "
+    "ADD COLUMN IF NOT EXISTS item_revision INTEGER;"
     "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS last_error TEXT;"
     "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS lease_token TEXT;"
     "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS "
@@ -858,6 +862,8 @@ class Database:
         }
         cleanup_additions = {
             "attempts": "INTEGER NOT NULL DEFAULT 0",
+            "summary_task_ids": "TEXT",
+            "item_revision": "INTEGER",
             "last_error": "TEXT",
             "lease_token": "TEXT",
             "lease_until": "REAL",
