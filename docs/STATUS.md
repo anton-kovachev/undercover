@@ -53,7 +53,7 @@ provided Runtime trace identifies a failed stop check fetching the round, but
 its final HTTP status/body and the separate capability-release cause are not
 available; the original incident's root cause is not claimed as fixed.
 
-Verification: `npm run check:python` passed (519 tests, 17 skipped, 85.72%
+Verification: `npm run check:python` passed (521 tests, 17 skipped, 85.73%
 coverage), and `npm run check:ts` passed (115 Vitest tests). The full
 `npm run check` then stopped in the Runtime package tests: the static-policy
 test `static policy does not grant broad Gateway access` expects an empty
