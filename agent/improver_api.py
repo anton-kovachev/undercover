@@ -13,7 +13,6 @@ import httpx
 
 from agent.api import (
     CLIENT_ERROR,
-    SERVER_ERROR,
     BackendError,
     WorkLeaseLost,
     WorkOwner,
@@ -196,9 +195,29 @@ class ImproverApi:
             self.check_work()
         headers = {"X-API-Key": os.getenv("UNDERCOVER_API_KEY", "")}
         response = self._client.request(method, path, json=body, headers=headers)
-        if CLIENT_ERROR <= response.status_code < SERVER_ERROR:
+        if response.status_code >= CLIENT_ERROR:
             if response.status_code == 409 and self.verify_work:  # noqa: PLR2004
                 self.verify_work()
-            raise BackendError(response.status_code, str(response.json()["detail"]))
+            raise BackendError(
+                response.status_code,
+                self._error_context(method, path, response),
+            )
         response.raise_for_status()
         return response.json()
+
+    @staticmethod
+    def _error_context(method: str, path: str, response: httpx.Response) -> str:
+        """Describe an error response without propagating its untrusted body."""
+        try:
+            body = response.json()
+        except ValueError:
+            body_description = "non-JSON error body"
+        else:
+            body_description = (
+                "JSON error detail"
+                if isinstance(body, dict) and isinstance(body.get("detail"), str)
+                else "JSON body without a string detail"
+            )
+        return (
+            f"{method} {path} returned HTTP {response.status_code} ({body_description})"
+        )

@@ -32,6 +32,13 @@ logger = logging.getLogger(__name__)
 WORK_HEARTBEAT_SECONDS = 60.0
 
 
+def _release_failure_context(error: Exception) -> str:
+    """Return a safe summary of a capability-release failure."""
+    if isinstance(error, BackendError):
+        return f"backend HTTP {error.status_code}"
+    return type(error).__name__
+
+
 @dataclass(frozen=True)
 class WorkContext:
     """Local lease controls for one owned worker."""
@@ -318,9 +325,11 @@ def _run(  # noqa: C901
                 BackendApi(client).release_claim_capability(
                     request.claim_id, claim_capability
                 )
-            except Exception:
+            except Exception as error:
                 logger.warning(
-                    "Could not release claim capability for %s", request.claim_id
+                    "Could not release claim capability for %s (%s)",
+                    request.claim_id,
+                    _release_failure_context(error),
                 )
         client.close()
 
@@ -531,8 +540,12 @@ def execute_evaluation(  # noqa: C901, PLR0915
                     BackendApi(worker_client).release_claim_capability(
                         copy_id, worker_api.claim_lease_token
                     )
-                except Exception:
-                    logger.warning("Could not release claim capability for %s", copy_id)
+                except Exception as error:
+                    logger.warning(
+                        "Could not release claim capability for %s (%s)",
+                        copy_id,
+                        _release_failure_context(error),
+                    )
             worker_client.close()
 
     with ThreadPoolExecutor(

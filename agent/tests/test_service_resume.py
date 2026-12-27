@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent import service
-from agent.api import BackendApi
+from agent.api import BackendApi, BackendError
 from agent.graph import run_durable
 from agent.tests.helpers import start_direct_claim
 from agent.tests.test_graph import GraphStub, decision_message
@@ -125,3 +125,14 @@ def test_resume_claim_uses_saved_answer_and_refuses_unpaused_claim(
     service.resume(resume_request)
     with pytest.raises(service.HTTPException, match="not paused"):
         service.resume_claim(service.ClaimResumeRequest(claim_id=CLAIM))
+
+
+def test_release_failure_diagnostic_keeps_status_without_error_detail() -> None:
+    assert (
+        service._release_failure_context(BackendError(403, "lease-secret"))
+        == "backend HTTP 403"
+    )
+    assert (
+        service._release_failure_context(RuntimeError("private response"))
+        == "RuntimeError"
+    )
