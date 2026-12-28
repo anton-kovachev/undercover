@@ -113,6 +113,70 @@ CREATE TABLE IF NOT EXISTS item_memory_backfill_lease (
     token TEXT NOT NULL,
     expires_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS copilot_conversations (
+    conversation_id TEXT PRIMARY KEY,
+    handler_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS copilot_conversations_handler_updated
+    ON copilot_conversations (handler_id, updated_at);
+CREATE TABLE IF NOT EXISTS copilot_turns (
+    turn_id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES copilot_conversations (conversation_id),
+    user_message TEXT NOT NULL,
+    assistant_answer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (
+        status IN ('working', 'waiting_for_confirmation', 'done', 'failed', 'stopped')
+    ),
+    started_at TEXT NOT NULL,
+    working_since TEXT,
+    completed_at TEXT,
+    model_calls INTEGER NOT NULL DEFAULT 0,
+    cost DOUBLE PRECISION NOT NULL DEFAULT 0,
+    duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS copilot_turns_conversation_started
+    ON copilot_turns (conversation_id, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS copilot_turns_one_active
+    ON copilot_turns (conversation_id)
+    WHERE status IN ('working', 'waiting_for_confirmation');
+CREATE TABLE IF NOT EXISTS copilot_steps (
+    step_id TEXT PRIMARY KEY,
+    turn_id TEXT NOT NULL REFERENCES copilot_turns (turn_id),
+    sequence_number INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    name TEXT NOT NULL,
+    input_json TEXT NOT NULL,
+    output_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('working', 'done', 'refused', 'failed')),
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+    error TEXT,
+    UNIQUE (turn_id, sequence_number)
+);
+CREATE INDEX IF NOT EXISTS copilot_steps_turn_sequence
+    ON copilot_steps (turn_id, sequence_number);
+CREATE TABLE IF NOT EXISTS copilot_confirmations (
+    confirmation_id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES copilot_conversations (conversation_id),
+    turn_id TEXT NOT NULL REFERENCES copilot_turns (turn_id),
+    handler_id TEXT NOT NULL,
+    claim_id TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    amount DOUBLE PRECISION NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+    answer TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    UNIQUE (turn_id)
+);
+CREATE INDEX IF NOT EXISTS copilot_confirmations_handler_status
+    ON copilot_confirmations (handler_id, status);
 """
 
 SCHEMA = (
@@ -717,6 +781,7 @@ CREATE INDEX IF NOT EXISTS claims_recovery_idx ON claims (status, thread_id);
     "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS lease_token TEXT;"
     "\nALTER TABLE memory_cleanup_tasks ADD COLUMN IF NOT EXISTS "
     "lease_until DOUBLE PRECISION;"
+    "\nALTER TABLE copilot_turns ADD COLUMN IF NOT EXISTS working_since TEXT;"
 )
 
 
@@ -745,8 +810,10 @@ class Database:
             )
             self._connection.row_factory = sqlite3.Row
             self._lock = threading.RLock()
+            self._local = threading.local()
             self._connection.executescript(SCHEMA)
             self._ensure_claim_columns()
+            self._ensure_copilot_columns()
 
     @contextmanager
     def _postgres_connection(self) -> Iterator[Any]:
@@ -893,6 +960,21 @@ class Database:
                 "ADD COLUMN review_applied INTEGER NOT NULL DEFAULT 0"
             )
 
+    def _ensure_copilot_columns(self) -> None:
+        """Add Copilot turn lifecycle fields to older local databases."""
+        columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(copilot_turns)")
+        }
+        if "working_since" not in columns:
+            self._connection.execute(
+                "ALTER TABLE copilot_turns ADD COLUMN working_since TEXT"
+            )
+        self._connection.execute(
+            "UPDATE copilot_turns SET working_since = started_at "
+            "WHERE working_since IS NULL AND status = 'working'"
+        )
+
     def execute(self, sql: str, params: Sequence[object] = ()) -> int:
         """Run one statement and return the id of the last inserted row."""
         if not self._postgres:
@@ -930,6 +1012,11 @@ class Database:
     def transaction(self) -> Iterator[None]:
         """Run the statements inside as one atomic step."""
         if self._postgres:
+            current = getattr(self._local, "connection", None)
+            if current is not None:
+                with current.transaction():
+                    yield
+                return
             connection = (
                 psycopg.connect(
                     self._path,
@@ -950,13 +1037,29 @@ class Database:
                     del self._local.connection
             return
         with self._lock:
-            self._connection.execute("BEGIN IMMEDIATE")
+            depth = getattr(self._local, "sqlite_transaction_depth", 0)
+            savepoint = f"undercover_nested_{depth}"
+            if depth:
+                self._connection.execute(f"SAVEPOINT {savepoint}")
+            else:
+                self._connection.execute("BEGIN IMMEDIATE")
+            self._local.sqlite_transaction_depth = depth + 1
             try:
                 yield
             except BaseException:
-                self._connection.execute("ROLLBACK")
+                if depth:
+                    self._connection.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._connection.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._connection.execute("ROLLBACK")
                 raise
-            self._connection.execute("COMMIT")
+            else:
+                if depth:
+                    self._connection.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._connection.execute("COMMIT")
+            finally:
+                self._local.sqlite_transaction_depth = depth
 
     def close(self) -> None:
         """Close the connection. Pooled Postgres connections outlive this instance."""

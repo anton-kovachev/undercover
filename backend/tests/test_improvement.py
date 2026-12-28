@@ -99,7 +99,7 @@ def test_evaluation_is_refused_when_the_budget_cannot_pay(monkeypatch) -> None:
     db, improvement, _ = _repositories()
     round_record = improvement.start("Try", "H-1")
     db.execute(
-        "UPDATE improvement_rounds SET cost = 0.47 WHERE round_id = ?",
+        "UPDATE improvement_rounds SET cost = 0.45 WHERE round_id = ?",
         (round_record.round_id,),
     )
     with pytest.raises(ValueError, match="budget is left"):

@@ -1,12 +1,12 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, dashboard and durable agent service.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, dashboard, durable claim-agent service, Copilot service and context service.
 
 `npm run check` runs every check:
 
 - Python: ruff (lint and format), pyright, and pytest with 80% coverage
 - TypeScript: ESLint, Prettier, tsc, and vitest with 80% coverage
-- Isolated server, context and AgentCore Runtime package checks
+- Isolated server, context and AgentCore Runtime package checks, including the Copilot entrypoint and per-runtime IAM scopes
 - Cypress component and Playwright end-to-end tests
 
 The end-to-end profile uses an in-memory SQLite database, the scripted agent,
@@ -22,6 +22,13 @@ zip size against Lambda's 50 MiB limit.
 package and synthesized policies offline. These checks do not prove AWS
 permissions or index compatibility; live deployment and resource changes
 require the student's authorization.
+
+The local Copilot listens only on `127.0.0.1:8081`; unlike the claim agent,
+it has no app API key. The backend sends the authenticated handler bearer in
+the operation payload. Runtime uses the conversation ID as its session ID
+and the saved PostgreSQL graph thread ID; only the documented session
+lifecycle conflict may be retried. Never replay an invocation with uncertain
+delivery.
 
 Before deploying the capability changes, quiesce existing workers and memory
 readers and resolve any uncertain work delivery. Coordinate the backend schema
@@ -55,7 +62,7 @@ When the last phase is done, run `npm run check` and report the results.
 
 ## Rules
 
-- Add tests with each change. Tests never call a model; use a stub model. The tests should cover normal cases, edge cases and extreme cases (for example a large number that leads to type overflowing).
+- Add tests with each change. Tests never call a model; use a stub model. Langfuse tests use a stub client and assert that prompts, messages, tool arguments/results, customer/claim content and credentials are not emitted. The tests should cover normal cases, edge cases and extreme cases (for example a large number that leads to type overflowing).
 - Outside a plan, commit each change once you have checked it.
 - Run `npm run check` before you hand work over.
 - Never use `git commit --no-verify`.

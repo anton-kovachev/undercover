@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { COPILOT_ACTIVITY_EVENT } from "./copilotEvents";
 
 export interface FetchState<T> {
   data: T | null;
@@ -48,6 +49,19 @@ export function useFetch<T>(
       clearTimeout(timer);
     };
   }, [load, keepPolling, tick]);
+
+  useEffect(() => {
+    const reloadAfterCopilotActivity = () => {
+      setTick((count) => count + 1);
+    };
+    window.addEventListener(COPILOT_ACTIVITY_EVENT, reloadAfterCopilotActivity);
+    return () => {
+      window.removeEventListener(
+        COPILOT_ACTIVITY_EVENT,
+        reloadAfterCopilotActivity,
+      );
+    };
+  }, []);
 
   const reload = useCallback(() => {
     setTick((count) => count + 1);

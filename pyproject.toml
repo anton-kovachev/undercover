@@ -83,7 +83,7 @@ runtime = [
 ]
 
 [tool.ruff]
-include = ["backend/**/*.py", "agent/**/*.py", "context/**/*.py", "runtime/**/*.py"]
+include = ["backend/**/*.py", "agent/**/*.py", "copilot/**/*.py", "context/**/*.py", "runtime/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "SIM", "UP", "PL", "S", "PT", "FAST", "C90", "PLR1702"]
@@ -97,19 +97,19 @@ max-complexity = 10
 "*/tests/*" = ["S101", "PLR2004"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend", "agent", "context"]
+testpaths = ["backend", "agent", "copilot", "context"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib --cov --cov-report=term-missing"
 
 [tool.coverage.run]
-source = ["backend", "agent", "context"]
+source = ["backend", "agent", "copilot", "context"]
 omit = ["*/tests/*"]
 
 [tool.coverage.report]
 fail_under = 80
 
 [tool.pyright]
-include = ["backend", "agent", "context", "runtime"]
+include = ["backend", "agent", "copilot", "context", "runtime"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"

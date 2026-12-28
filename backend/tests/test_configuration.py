@@ -51,16 +51,26 @@ def _settings() -> dict[str, object]:
     }
 
 
-def test_seed_creates_configuration_recipe_models_and_settings() -> None:
+def test_seed_creates_configuration_recipe_models_and_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("MODEL_NAME", raising=False)
     with TestClient(_app(), headers={"X-API-Key": "test-agent-key"}) as client:
         configuration = client.get("/api/configuration").json()
         recipes = client.get("/api/recipes").json()
         settings = client.get("/api/settings").json()
     assert configuration[0]["version"] == 1
     assert configuration[0]["is_current"] is True
+    assert configuration[0]["model"] == "deepseek/deepseek-v4.1-flash"
+    assert configuration[0]["reasoning_effort"] == "low"
     assert recipes[0]["version"] == 1
     assert settings["settings"]["approval_limit"] == 1000
-    assert settings["models"]
+    assert {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "reasoning_efforts": ["low"],
+        "input_price": 0.3,
+        "output_price": 1.2,
+    } in settings["models"]
 
 
 def test_model_name_seeds_the_sole_free_model(

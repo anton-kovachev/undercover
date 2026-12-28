@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: Final[PlatformSettings] = PlatformSettings(
     round_budget=0.5,
     evaluation_concurrency=25,
 )
+DEFAULT_AGENT_MODEL: Final[str] = "deepseek/deepseek-v4.1-flash"
 
 
 class ConfigurationRepository:
@@ -52,7 +53,7 @@ class ConfigurationRepository:
         """Create version one and initial settings if they do not exist."""
         timestamp = now()
         configured_model = os.getenv("MODEL_NAME")
-        model = configured_model or "openai/gpt-6-luna"
+        model = configured_model or DEFAULT_AGENT_MODEL
         reasoning_effort = "default" if configured_model else "low"
         self._db.execute(
             "INSERT INTO agent_configurations "

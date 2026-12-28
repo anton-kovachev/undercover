@@ -51,6 +51,7 @@ Claim statuses: `waiting`, `in_progress`, `waiting_for_sign_off`, `sent_back`, `
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `backend/`   | FastAPI app, PostgreSQL/Supabase database, payout and workflow rules, routes, the agent's instructions and backend tests             |
 | `agent/`     | The UnderCover Agent: backend-coordinated CLI queue, durable LangGraph, AgentCore app, tools, tracing, demo model and tests           |
+| `copilot/`   | The handler-facing Copilot: durable LangGraph, authenticated tools, optional handler memory and separate AgentCore app               |
 | `dashboard/` | Next.js (App Router, TypeScript) dashboard, with Vitest and Cypress component tests                                                  |
 | `e2e/`       | Playwright end-to-end tests                                                                                                          |
 | `data/`      | UnderCover's business data (claims, policies, customers, handlers, policy wording), loaded into the database when the backend starts |
@@ -65,32 +66,42 @@ flowchart LR
     Dashboard -- "/api/* (proxied, BACKEND_URL)" --> Backend["Backend<br/>FastAPI :8000"]
     Backend -- "read/write" --> DB[("PostgreSQL / Supabase<br/>records + LangGraph checkpoints")]
     Backend -- "owned work<br/>(UNDERCOVER_AGENT / Runtime)" --> Agent["AgentCore app<br/>LangGraph :8080"]
+    Backend -- "handler turns<br/>(UNDERCOVER_COPILOT / Runtime)" --> Copilot["AgentCore app<br/>LangGraph :8081 local"]
     Agent -- "events, decisions, payments<br/>(API key + claim capability)" --> Backend
+    Copilot -- "handler-authorized calls<br/>(bearer only)" --> Backend
     Agent -- "fenced checkpoints" --> DB
+    Copilot -- "conversation checkpoints" --> DB
     Agent -- "model calls" --> LLM["OpenRouter LLMs"]
+    Copilot -- "model calls" --> LLM
     Agent -- "context lookups, MCP<br/>direct (local)" --> Context["Context layer<br/>MCP server :8006"]
+    Copilot -- "context lookups, MCP<br/>direct (local)" --> Context
     Agent -. "context + payment tools<br/>(UNDERCOVER_GATEWAY_URL, SigV4)" .-> Gateway["AgentCore Gateway<br/>+ Policy"]
+    Copilot -. "context tools<br/>(UNDERCOVER_GATEWAY_URL, SigV4)" .-> Gateway
     Gateway -.-> Context
     Gateway -.-> Backend
     Agent -. "optional: save / search<br/>(UNDERCOVER_MEMORY_*)" .-> Memory["Customer memory<br/>S3 + S3 Vectors + SageMaker"]
+    Copilot -. "optional: handler-specific memory" .-> HandlerMemory["Handler memory<br/>S3 + S3 Vectors + SageMaker"]
     Context -- "governed files<br/>context/" --> Files[("Policy wording, plans,<br/>claims manual")]
 ```
 
-Solid arrows are the local setup (`npm run dev`). Dashed arrows are optional and only used when their environment variables are set: the Gateway route on AWS, and customer memory.
+Solid arrows are the local setup (`npm run dev`). Dashed arrows are optional and only used when their environment variables are set: the Gateway route on AWS, customer memory and handler memory.
 
 | Service | Role | Calls | Called by |
 |---|---|---|---|
 | Dashboard | Handler UI | Backend, through the Next.js proxy | Handlers |
-| Backend | System of record and rules: claims, decisions, payouts, auth, queue and evaluations | Database, Agent | Dashboard, Agent, Gateway |
+| Backend | System of record and rules: claims, decisions, payouts, auth, queue and evaluations | Database, Agent, Copilot | Dashboard, Agent, Copilot, Gateway |
 | Agent | LangGraph claim work and the improver | Backend, LLMs, Context layer or Gateway, memory | Backend |
-| Context layer | Read-only MCP server for the business's documents, plans and rules | Its governed `context/` files | Agent, or the Gateway |
-| Gateway | Policy-checked tool access on AWS (optional) | Context layer, Backend | Agent |
+| Copilot | Handler conversations, safe reads/actions and advisory answers | Backend, LLM, Context layer or Gateway, handler memory | Backend |
+| Context layer | Read-only MCP server for the business's documents, plans and rules | Its governed `context/` files | Agent, Copilot, or the Gateway |
+| Gateway | Policy-checked tool access on AWS (optional) | Context layer, Backend | Agent, Copilot |
 | Customer memory | Per-customer notes (optional) | S3, S3 Vectors, SageMaker | Agent |
+| Handler memory | Per-handler preferences and facts (optional) | Separate S3 prefix, S3 Vectors index and SageMaker endpoint | Copilot |
 
 - The dashboard calls `/api/...` and Next.js forwards those calls to the backend (`BACKEND_URL`).
 - The backend owns claim data and rules. The agent uses its HTTP API and reads business documents through the context layer; the agent's durable checkpointer also connects to PostgreSQL.
 - Clicking **Run agent** calls `POST /api/claims/{id}/run`; the backend issues a claim capability and dispatches the agent. Dispatches, evaluations and improvement rounds use backend-issued work leases. Protected claim writes also require the current claim capability; stale ownership is rejected.
 - Locally the backend invokes the AgentCore app at `POST /invocations` using `Authorization: Bearer <UNDERCOVER_API_KEY>`. With `UNDERCOVER_AGENT_RUNTIME` set, it invokes that Runtime ARN instead. Do not retry an uncertain delivery before checking the work status.
+- Locally the backend invokes the separate Copilot app at `POST /invocations` on `127.0.0.1:8081` without an app API key; the signed-in handler bearer is included only in the operation payload. `UNDERCOVER_COPILOT_RUNTIME` selects the Copilot Runtime ARN and uses the conversation ID as the Runtime session ID. Do not replay an uncertain invocation.
 - The database is PostgreSQL/Supabase from `DATABASE_URL`, and is seeded idempotently from `data/`. The `undercover` schema contains both application records and LangGraph checkpoints. SQLite is limited to offline tests and demo mode.
 
 ### The backend API
@@ -135,10 +146,13 @@ separate authorized action.
 - **Gateway** (`agent/context.py`): with `UNDERCOVER_GATEWAY_URL` set, context lookups and payment go through the AgentCore Gateway with SigV4. The `pay_claim` target takes `claim_id`, `amount` and the current `claim_lease_token`; Gateway policy does not replace backend capability checks. A policy refusal is logged as a `gateway_refusal` event and the payment is held for sign-off (`POST /api/claims/{id}/gateway-hold`). Without the Gateway, context lookups use the context server directly (`UNDERCOVER_CONTEXT`, default `http://127.0.0.1:8006/mcp`). Live Gateway behavior has not been verified.
 - **Middleware** (`agent/middleware.py`): step logging, retry of tool calls on network errors, backend refusals returned to the model as text, the payout guardrail, and a limit on model calls per run.
 - **Durable graph** (`agent/graph.py`): synchronous PostgreSQL checkpoints with claim-capability validation in the checkpoint transaction, an approval interrupt, rejection feedback, a separate idempotent payment node and a 30-call limit. The in-memory test checkpointer does not fence stale workers.
-- **Tracing** (`agent/tracing.py`): optional Langfuse tracing for a claim thread, including resumed work.
+- **Tracing** (`agent/tracing.py`, `copilot/tracing.py`): optional Langfuse
+  events for claim-agent work and Copilot turns, including confirmation
+  resumes. Copilot traces contain model/tool metadata and usage, not prompts,
+  messages, tool arguments/results, customer/claim content or credentials.
 - **Instructions**: `backend/instructions.md`, served at `/api/instructions` and shown read only in the dashboard. The agent loads them from the backend at the start of every run.
 - **If the model ends without deciding**, the claim is referred to a person with the reason "The agent could not reach a decision."
-- **Models**: claim runs dispatched through the agent service, including the CLI queue, use the current configuration version's model (`openai/gpt-6-luna` and low reasoning effort by default, changeable through `/configuration` and the improver). Direct CLI claim runs and the improver's own calls use `agent/main.py`'s `DEFAULT_MODEL`, `deepseek/deepseek-v4.1-flash` at low reasoning effort. Either path, setting `MODEL_NAME` overrides the model entirely, for example `MODEL_NAME=openrouter/free`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
+- **Models**: the claim-agent's initial versioned configuration defaults to OpenRouter `deepseek/deepseek-v4.1-flash` at low reasoning effort, and handlers can change it through `/configuration` or the improver. Direct claim runs use the same model and reasoning default. The Copilot uses the same model at medium reasoning effort. Set `MODEL_NAME` to override the model used by both agents, for example `MODEL_NAME=openrouter/free`; with an override, the provider's default reasoning behavior is used. Existing versioned claim-agent configurations are preserved until changed through `/configuration`. Set `AGENT_RUNTIME=ollama` to use Ollama's `ollama.chat` runtime instead; it uses `gemma3:1b` by default, or the model named in `OLLAMA_MODEL`. Both runtimes use the same instructions, tools and payout safeguards.
 - **Demo mode**: `agent/demo.py` is a scripted model that calculates each claim as one expense, approves it for the calculated payout and then tries to pay. It needs no API key and is what the end-to-end tests use.
 
 ### The dashboard
@@ -153,20 +167,32 @@ separate authorized action.
 | Variable                                      | Meaning                                                     | Default                                     |
 | --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------- |
 | `APP_ENV`                                     | `local`, `development` or `production`                      | `local`                                     |
+| `AUTH_ENABLED`                                | Require a signed-in handler for handler and Copilot routes | false in `local`; true otherwise            |
 | `DATABASE_PATH`                               | Test-only SQLite path                                       | none                                        |
 | `BACKEND_URL`                                 | Where the dashboard and the agent find the backend          | `http://127.0.0.1:8000`                     |
 | `DATABASE_URL`                                | Required Supabase/Postgres session-pooler connection string | none; startup fails                         |
+| `SUPABASE_URL`                                | Supabase project URL used by backend JWT verification      | `NEXT_PUBLIC_SUPABASE_URL`                  |
+| `NEXT_PUBLIC_SUPABASE_URL`                    | Supabase project URL used by dashboard sign-in             | none                                        |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`        | Supabase browser publishable key                           | none                                        |
 | `UNDERCOVER_AGENT`                            | Local AgentCore app base URL                                | `http://127.0.0.1:8080`                     |
 | `UNDERCOVER_AGENT_RUNTIME`                    | AgentCore Runtime ARN, instead of local HTTP                | none                                        |
+| `UNDERCOVER_COPILOT`                          | Local Copilot app base URL                                  | `http://127.0.0.1:8081`                     |
+| `UNDERCOVER_COPILOT_RUNTIME`                  | Copilot AgentCore Runtime ARN, instead of local HTTP        | none                                        |
 | `UNDERCOVER_API_KEY`                          | Agent API key; also the local invocation bearer             | required                                    |
 | `UNDERCOVER_HANDLER_ACCESS_TOKEN`             | Signed-in handler token for CLI queue actions when auth is enabled | none                                  |
-| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing credentials                       | none                                        |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Optional Langfuse tracing for the claim agent and Copilot   | disabled                                    |
 | `LOG_LEVEL`                                   | Backend log level                                           | `DEBUG`, `INFO` or `WARNING` by environment |
-| `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent           | none                                        |
+| `OPENROUTER_API_KEY`                          | Your OpenRouter key, needed to run the real agent and Copilot | none                                      |
 | `MODEL_TIMEOUT_SECONDS`                       | Maximum wait for one model request                          | `120`                                       |
-| `MODEL_NAME`                                  | Overrides the agent's model everywhere                      | none; configuration version/`deepseek/deepseek-v4.1-flash` |
+| `MODEL_NAME`                                  | Overrides the model used by both the claim agent and Copilot | none; `deepseek/deepseek-v4.1-flash` defaults              |
 | `AGENT_RUNTIME`                               | Agent runtime: `langchain` or `ollama`                      | `langchain`                                 |
 | `OLLAMA_MODEL`                                | Ollama model when `AGENT_RUNTIME=ollama`                    | `gemma3:1b`                                 |
+| `UNDERCOVER_COPILOT_MEMORY_BUCKET`            | Optional dedicated S3 bucket for handler memory             | disabled                                    |
+| `UNDERCOVER_COPILOT_MEMORY_PREFIX`            | Required prefix when handler memory is enabled              | disabled                                    |
+| `UNDERCOVER_COPILOT_VECTOR_BUCKET`            | Dedicated S3 Vectors bucket for handler facts               | disabled                                    |
+| `UNDERCOVER_COPILOT_VECTOR_INDEX`             | Dedicated S3 Vectors index for handler facts                | disabled                                    |
+| `UNDERCOVER_COPILOT_EMBEDDING_ENDPOINT`       | SageMaker endpoint for handler-fact embeddings              | disabled                                    |
+| `UNDERCOVER_COPILOT_EMBEDDING_DIMENSION`      | Optional handler-memory vector dimension (default 1024)     | `1024` when enabled                         |
 
 Secrets and keys go in `.env` in the repo root (it is not in git). Each environment should use its own PostgreSQL database or schema.
 
@@ -190,125 +216,244 @@ The Runtime remains undeployed and not release-ready.
 
 ### Setup
 
-The application runtime requires `DATABASE_URL` for PostgreSQL or Supabase.
-The backend and LangGraph checkpointer share the `undercover` schema, which is
-created idempotently at startup. SQLite is used only by the offline test
-fixtures and `npm run dev:demo`.
+Follow these steps from the repository root. The same `uv`, `npm` and `git`
+commands work in PowerShell, macOS Terminal and Linux shells.
 
-You need: **git**, **uv** (installs Python 3.12 or later for you), **Node.js 26** (see `.nvmrc`) and, for the real agent, an **OpenRouter API key** (openrouter.ai). The agent can also run without a key in demo mode.
+The full local application needs a PostgreSQL/Supabase database, a Supabase
+Auth user for a seeded handler, and an OpenRouter key for real Copilot and
+claim-agent model calls. No AWS account or AWS resources are needed for local
+development. SQLite is limited to isolated tests and `npm run dev:demo`.
 
-**1. Install the prerequisites (once)**
+**1. Install the tools**
 
-- uv, Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
-- uv, Mac or Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
-- Node 26, Mac or Linux: install [nvm](https://github.com/nvm-sh/nvm), then `nvm install 26 && nvm use 26`. Windows: install [nvm-windows](https://github.com/coreybutler/nvm-windows) and run `nvm install 26` then `nvm use 26`, or use the installer from nodejs.org. Check with `node --version`; it must print `v26.x`, because the project refuses older Node versions.
+- Install Git and confirm it is on your `PATH`:
 
-**2. Install the project's packages** (in a terminal in the repo folder)
+  ```text
+  git --version
+  ```
+
+- Install Node.js 26, the version pinned in `.nvmrc`. On macOS/Linux, install
+  [nvm](https://github.com/nvm-sh/nvm), then run `nvm install 26` and
+  `nvm use 26`. On Windows, install
+  [nvm-windows](https://github.com/coreybutler/nvm-windows) and run
+  `nvm install 26` and `nvm use 26`, or install Node 26 from
+  [nodejs.org](https://nodejs.org/). Check both commands:
+
+  ```text
+  node --version
+  npm --version
+  ```
+
+  `node --version` should report `v26.x`.
+
+- Install `uv`. PowerShell:
+
+  ```powershell
+  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+  ```
+
+  macOS/Linux:
+
+  ```sh
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
+
+  Open a new terminal, then check `uv --version`.
+
+**2. Clone the repository and install dependencies**
+
+If you do not already have a checkout, run:
+
+```text
+git clone https://github.com/ed-donner/undercover.git
+cd undercover
+```
+
+In the repository root, install the Python and Node dependencies:
 
 ```text
 uv sync
 npm install
 ```
 
-`npm install` also installs the git hooks and the Playwright browser used by the end-to-end tests.
+`uv sync` installs the project's Python 3.12 environment in `.venv`.
+`npm install` installs the dashboard, git hooks and Playwright browser.
 
-**3. Add your key**
+**3. Prepare Supabase**
 
-Create a file called `.env` in the repo root containing:
+Create or select a Supabase project with both its Postgres database and Auth
+enabled. In **Project Settings → API**, copy the project URL and publishable
+key. In **Connect**, copy the **transaction pooler** connection string (port
+`6543`) for `DATABASE_URL`; the application and LangGraph checkpoints share
+the `undercover` schema, which the backend creates at startup. Use the pooler
+URL, not a local SQLite path or a direct database URL.
 
-```text
-OPENROUTER_API_KEY=sk-or-your-key-here
-DATABASE_URL=postgresql://user:password@host:5432/postgres
-UNDERCOVER_API_KEY=replace-with-a-random-secret
+In **Authentication → Users**, create a Supabase Auth user and complete email
+confirmation if the project requires it. Its email must match one of the
+handler records seeded by the application. Seeding UnderCover's database does
+not create a Supabase Auth user. The backend resolves the signed-in user to a
+handler by email.
+
+**4. Configure the root `.env` file**
+
+Create or edit `.env` in the repository root with a text editor. Do not commit
+this file or share its secrets. Replace every placeholder with values from
+your own Supabase and OpenRouter projects:
+
+```dotenv
+APP_ENV=local
+AUTH_ENABLED=true
+DATABASE_URL=postgresql://<pooler-user>:<url-encoded-password>@<pooler-host>:6543/postgres?sslmode=require
+SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<supabase-publishable-key>
+OPENROUTER_API_KEY=<openrouter-api-key>
+UNDERCOVER_API_KEY=<random-secret>
 ```
 
-Use the same random `UNDERCOVER_API_KEY` for the backend and local agent; keep it
-private. On Mac or Linux: `echo "OPENROUTER_API_KEY=sk-or-your-key-here" > .env`. On Windows PowerShell: `Set-Content .env "OPENROUTER_API_KEY=sk-or-your-key-here"`. Add the database URL and agent key to that file too. To use a different or free OpenRouter model, add a line such as `MODEL_NAME=openrouter/free`.
+Use the exact pooler host and username shown by Supabase. URL-encode special
+characters in the database password. `SUPABASE_URL` and
+`NEXT_PUBLIC_SUPABASE_URL` must refer to the same project; the first is used
+by the backend to verify sign-in tokens and the `NEXT_PUBLIC_*` values are
+used by the dashboard.
 
-To run locally through Ollama instead, install and start Ollama, then run `ollama pull gemma3:1b` and add this to `.env`:
+`AUTH_ENABLED=true` is important for local Copilot use. Local mode defaults
+backend authentication to off, while the Copilot always requires a verified
+handler. Without this setting, the browser can sign in to Supabase but the
+backend rejects Copilot requests with “A signed-in handler is required.”
+Restart the backend after changing `.env`.
+
+Generate a random value for `UNDERCOVER_API_KEY` from the repository root
+with this cross-platform command, then paste its output into `.env`:
 
 ```text
-AGENT_RUNTIME=ollama
-OLLAMA_MODEL=gemma3:1b
+uv run python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-The Ollama runtime does not need `OPENROUTER_API_KEY`.
+`UNDERCOVER_API_KEY` is for the claim agent and is not the handler's Supabase
+password or bearer token. The Copilot uses the signed-in handler token and
+does not use this API key. Keep all keys private. To select a different or
+free OpenRouter model, optionally add `MODEL_NAME=openrouter/free`.
 
-### Run it
+**5. Start and check the application**
 
-**Start the backend, dashboard and agent service**
+Start all local services from the repository root:
 
 ```text
 npm run dev
 ```
 
+This starts the backend, dashboard, claim-agent app, Copilot app and context
+server. On first startup, the backend creates the application schema and
+seeds its records from `data/`.
+
+Open <http://localhost:3000>, sign in with the Supabase Auth user created
+above, and confirm the claims queue loads. Open a claim to try **Run agent**;
+use the Copilot sidebar for a read-only question before trying an action.
+The dashboard sends the signed-in session to the backend with each request.
+To check the backend independently, visit
+<http://localhost:8000/api/health> or <http://localhost:8000/docs>.
+
+The local service addresses are:
+
 - Dashboard: <http://localhost:3000>
-- Backend: <http://localhost:8000> (API docs at <http://localhost:8000/docs>)
-- AgentCore app: <http://localhost:8080/ping>
+- Backend and API docs: <http://localhost:8000/docs>
+- Claim-agent health: <http://localhost:8080/ping>
+- Copilot app: `127.0.0.1:8081` (its health operation is
+  `POST /invocations` with `{"operation":"health"}`)
+- Context MCP server: `127.0.0.1:8006`
 
-The first start creates the `undercover` schema and seeds PostgreSQL from
-`data/`. Stop with Ctrl+C. Reseeding is idempotent; reset development data
-with an explicit database administration operation.
+Stop the services with **Ctrl+C** in the terminal running `npm run dev`.
 
-**Run the agent on a claim**
+**6. Use the agent and Copilot**
 
-- From the dashboard: open a waiting claim and click **Run agent**.
-- From the command line, with the backend running:
+- In the dashboard, open a waiting claim and select **Run agent**.
+- To run one claim from another terminal while the services are running:
 
-```text
-uv run --env-file .env -m agent.worker CLM-1001
+  ```text
+  uv run --env-file .env -m agent.worker CLM-1001
+  ```
+
+- To process the initially eligible queue:
+
+  ```text
+  uv run --env-file .env -m agent.worker
+  ```
+
+  Use `--cap 5` (or another positive number) to bound the total. If handler
+  authentication is enabled for CLI batch actions, set
+  `UNDERCOVER_HANDLER_ACCESS_TOKEN` to a current handler access token.
+- The Copilot runs from the dashboard sidebar. Its app requests carry the
+  signed-in handler's bearer token, and the backend checks that identity for
+  every turn and confirmation. A handler without sign-off permission cannot
+  sign off a payout through the Copilot.
+
+To use Ollama for claim-agent runs instead, install and start Ollama, run
+`ollama pull gemma3:1b`, and set the following in `.env`:
+
+```dotenv
+AGENT_RUNTIME=ollama
+OLLAMA_MODEL=gemma3:1b
 ```
 
-**Run the agent on the queue**
+The Copilot still needs `OPENROUTER_API_KEY`. For a free OpenRouter model,
+set `MODEL_NAME=openrouter/free`.
 
-```text
-uv run --env-file .env -m agent.worker
-```
+**Other run modes**
 
-This snapshots the eligible queue once and works claims that remain eligible in
-backend-owned batches of up to 25. To limit the total, use
-`uv run --env-file .env -m agent.worker --cap 5` or another positive cap. Caps
-above 25 use successive batches. With handler authentication enabled, set
-`UNDERCOVER_HANDLER_ACCESS_TOKEN` to a signed-in handler's access token. The
-command waits for each batch and reports its backend summary; if a batch pauses
-or stops, no later batch starts. Failed or stopped work gives a nonzero exit code.
-
-**Run without an API key (demo mode)**
-
-```text
-npm run dev:demo
-```
-
-This runs the same app, but **Run agent** uses the scripted demo model. Claims of $1,000 or less are approved and paid, and larger ones stop at **Waiting for sign-off**, so you can try the whole flow for free.
-
-**Other environments**
-
-- Development: `npm run dev:development` (uses the PostgreSQL database in `DATABASE_URL`).
-- Production: `npm start` builds the dashboard and starts all three services with `APP_ENV=production`.
+- `npm run dev:development` starts the development configuration. Use a
+  separate database from local or production.
+- `npm start` builds the dashboard and starts the production backend,
+  dashboard and claim-agent service. Configure the Copilot Runtime and other
+  deployed integrations through the corresponding environment settings; this
+  command does not deploy AWS resources.
+- `npm run dev:demo` starts only the scripted claim-agent backend and
+  dashboard. It does not start the Copilot and is intended for the claim
+  workflow without model/API-key use.
 
 **Debug in VS Code**
 
-Select the project's `.venv` Python interpreter, then choose **UnderCover: Backend**, **UnderCover: Agent** or **UnderCover: Backend + Agent** from Run and Debug. The launch configurations load `.env`; the backend and agent require `DATABASE_URL` and `UNDERCOVER_API_KEY`, and real model runs also need the configured model credentials.
+Select the repository's `.venv` Python interpreter, then choose
+**UnderCover: Backend**, **UnderCover: Agent** or
+**UnderCover: Backend + Agent** from Run and Debug. The launch configurations
+load `.env`; backend and agent runs need `DATABASE_URL` and
+`UNDERCOVER_API_KEY`, and real model runs need the configured model
+credentials.
 
 ### Tests and checks
 
 | Command                   | What it runs                                                                                                                              |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`           | Everything below, in order. Must pass before work is done                                                                                 |
+| `npm run check`           | Python, TypeScript, server/context imports, Runtime package, Cypress, standard Playwright and durable Playwright checks                  |
 | `npm run check:python`    | `ruff` format and lint, `pyright` and `pytest` (with an 80% coverage minimum)                                                             |
 | `npm run check:ts`        | `prettier`, `eslint`, `tsc` and Vitest (with an 80% coverage minimum)                                                                     |
+| `npm run check:server`    | Import the backend with only its server dependencies installed                                                                            |
+| `npm run check:context`   | Import the context server with only its context dependencies installed                                                                    |
+| `npm run check:runtime`   | Build CDK and run offline AgentCore package and synthesized-IAM tests; it does not deploy AWS resources                                    |
 | `npm run test:components` | Cypress component tests                                                                                                                   |
-| `npm run e2e`             | Playwright tests against the real backend and dashboard with the demo agent, on their own ports (8100 and 3100) and an in-memory database |
+| `npm run e2e`             | Standard Playwright tests with local stand-ins; they do not call a live model or AWS                                                       |
+| `npm run e2e:durable`     | Durable-work Playwright tests with local stand-ins                                                                                        |
+| `npm run e2e:static`      | Static-export routing and browser checks                                                                                                  |
 | `uv run pytest -q`        | Just the Python tests                                                                                                                     |
 | `npm run format`          | Format the code                                                                                                                           |
+| `npm run build`           | Build the static dashboard                                                                                                                 |
+| `npm run package:lambda`  | Create the deployment zip and report its size; does not deploy                                                                            |
 
-No test ever calls a model. The git pre-commit hook runs the relevant checks on each commit.
+Automated tests use stub models and local stand-ins rather than live model,
+Supabase Auth, Gateway or AWS services. `npm run check:runtime` verifies
+packaging and synthesized policies offline; it does not prove live AWS
+permissions or deploy anything. The git pre-commit hook runs the relevant
+checks on each commit.
 
 ### Troubleshooting
 
 - **`npm install` fails with an engine error:** your Node is older than 26. Run `nvm use 26` (or `nvm install 26`) and check `node --version`.
-- **The dashboard shows "Could not load the claims" or "Backend: down":** the backend is not running or is on another port. Use `npm run dev`, which starts both.
-- **`KeyError: 'OPENROUTER_API_KEY'` when running the agent:** the key is missing. Add it to `.env`, or use `npm run dev:demo`.
+- **The dashboard shows "Could not load the claims" or "Backend: down":** the backend is not running or is on another port. Use `npm run dev`, which starts the backend, dashboard, agent, Copilot and context services.
+- **Copilot says “A signed-in handler is required” after dashboard login:** check that `.env` contains `AUTH_ENABLED=true`, that the Supabase project URL/publishable key are configured for the dashboard, and that the backend `SUPABASE_URL` is for that same project. Restart the backend after changing `.env`. Local backend auth defaults to off, even if the dashboard can sign in. The signed-in email must match a seeded handler.
+- **The backend says “The signed-in email is not a registered handler”:** sign in with a Supabase Auth account whose email matches a handler in the application data. Only reseed if you intentionally changed handler records; reseeding also rebuilds persisted application data, including Copilot conversations.
+- **Sign-in says the access token is invalid:** confirm `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` point to the same Supabase project and that the system clock is correct. Do not set `AUTH_JWT_SECRET` for a Supabase project using asymmetric signing keys.
+- **The backend cannot connect to PostgreSQL:** verify `DATABASE_URL` is the Supabase transaction-pooler URI on port `6543`, the password is URL-encoded, and the project is reachable.
+- **`KeyError: 'OPENROUTER_API_KEY'`:** add the key to `.env`. `npm run dev:demo` starts only the scripted claim-agent backend and dashboard; it does not start the Copilot.
 - **Ollama agent cannot connect:** start the Ollama service and pull the configured model, for example `ollama pull gemma3:1b`. Check that `.env` has `AGENT_RUNTIME=ollama`.
 - **A claim stays "In progress":** check the claim activity and backend log. A current worker's claim capability prevents a second worker from taking over; recover only after the owner has stopped or its lease has expired.
 - **Port 3000 or 8000 is already in use:** stop the other process, or stop the earlier `npm run dev`.

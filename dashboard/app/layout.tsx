@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { MainNav } from "../components/MainNav";
 import { AuthGate } from "../components/AuthGate";
 import { UserMenu } from "../components/UserMenu";
+import { CopilotSidebar } from "../components/CopilotSidebar";
 import { AuthProvider } from "../lib/auth";
 import { THEME_INIT_SCRIPT } from "../lib/theme";
 import "./globals.css";
@@ -34,7 +35,10 @@ export default function RootLayout({
               <MainNav />
               <UserMenu />
             </header>
-            <main>{children}</main>
+            <div className="dashboard-shell">
+              <main className="dashboard-content">{children}</main>
+              <CopilotSidebar />
+            </div>
           </AuthGate>
         </AuthProvider>
       </body>

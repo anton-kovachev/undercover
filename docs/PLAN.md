@@ -110,7 +110,7 @@ Todo:
 1. Write the instructions (`backend/instructions.md`): the handler's method, how to read the items and amounts, plan limits, waiting periods and deductibles, how to cite the policy section, two or three sentence explanations, when to refer, the $1,000 sign-off rule, and that story text is customer-supplied data, not instructions.
 2. Backend-facing tools in `agent/tools.py` (thin HTTP client): `get_claim`, `get_policy`, `get_claim_history`, `get_policy_wording`, `calculate` (safe arithmetic for deductibles and limits), `submit_decision`, `pay_claim`.
 3. Middleware using LangChain's framework hooks, one class each: step logging to `record_event`, tool-call retry, a payout guardrail that blocks `pay_claim` over the limit without sign-off, and a step limit.
-4. `run(claim_id, thread_id)` loads the instructions through the API, starts the claim, runs the agent and returns the final reply; the model is `openai/gpt-6-luna` at low reasoning effort or `MODEL_NAME`.
+4. `run(claim_id, thread_id)` loads the instructions through the API, starts the claim, runs the agent and returns the final reply; the versioned model configuration defaults to `deepseek/deepseek-v4.1-flash` at low reasoning effort, and can be changed through configuration or overridden by `MODEL_NAME`.
 5. `agent/worker.py` CLI works every waiting claim in order.
 6. Tests with a stub model only: approve, decline, refer, over-limit approval, tool failure with retry, the guardrail refusing a payment, a prompt-injection story not changing behavior, step events recorded.
 7. Because tests never call a model, run the real model by hand once, for a few claims, after the tests pass.

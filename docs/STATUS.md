@@ -346,3 +346,66 @@ Improvement state implementation now includes:
   handler roles (deferred to a later build).
 
 Brand notes: the brand file names Sea Green and Coral without hex values, so the dashboard uses `#2E9E83` and `#F4845F`.
+
+## Copilot plan (in progress)
+
+Phases 1-5 are implemented: handler-owned API conversations and durable
+LangGraph turns, confirmation waits, isolated handler memory, and the
+dashboard sidebar. Phase 6 adds a separate Copilot AgentCore Runtime beside
+the claim-agent Runtime, local loopback transport on `127.0.0.1:8081`,
+conversation-ID Runtime sessions, Identity lookup of only
+`OPENROUTER_API_KEY` and `DATABASE_URL`, and separately scoped optional
+handler-memory IAM. Handler memory uses its own S3 prefix, S3 Vectors index
+and SageMaker endpoint; it does not use AgentCore Memory or customer memory.
+
+Offline verification: the Python suite passed 621 tests with 86.51% total
+coverage, the TypeScript/dashboard suite passed 127 tests, Cypress passed 10
+component tests, standard Playwright passed 28 tests, durable Playwright
+passed 2 tests, static Playwright passed 7 tests, and Copilot-specific
+light/dark and sign-off refresh browser coverage passed. The Copilot loopback
+ping and health operation also responded locally. The staged package smoke
+test imports and checks the exact Copilot Runtime entrypoint using the locked
+`runtime` dependency group.
+
+The latest `npm run check` run passed Python validation (613 tests passed,
+18 skipped, 85.93% coverage), TypeScript/dashboard validation (127 tests), and
+the server and context checks. In the AgentCore Runtime checks, the package
+smoke test and synthesized-policy checks passed, but the static-policy test
+failed because the pre-existing, user-modified `runtime/policy.json` contains
+broad Gateway/customer-memory statements. The deployment stack filters that
+file from synthesized runtime attachments, but the static-policy check remains
+red. The file was preserved and not weakened. Because the command stops on
+failure, Cypress and end-to-end checks did not run in this invocation.
+
+No AWS resources were created, changed or deployed, and no live Runtime,
+Gateway, Supabase or S3 memory check or Dana handover was run. The deployment
+notebook's source cells were read without execution; its use of AgentCore
+Memory and a shared third API-key credential conflicts with `docs/COPILOT.md`,
+so the implementation follows the brief's separate S3-based handler memory
+and two-credential rule. Backend tests verify sign-off payment exactly once
+and cancellation without payment; an offline Playwright stand-in verifies the
+claim page refreshes to show a confirmed payment after the Copilot turn ends.
+Live payment integration and automated accessibility checks remain
+unverified. Copilot changes are committed separately; unrelated worktree
+changes were left untouched.
+
+Copilot also supports optional Langfuse tracing when both Langfuse keys are
+configured. It records operational model/tool metadata and usage without
+private conversation, tool, customer, claim or credential data; tracing
+failures do not interrupt turns. The tracing and graph tests pass, and the
+full Python suite passed 607 tests with 18 skipped at 85.89% total coverage.
+
+Copilot operational logs now correlate dashboard requests, backend JWT
+rejections, turn lifecycle, app API calls and model-provider calls with opaque
+IDs. They record only safe statuses, durations, exception classes, JWT failure
+categories and provider request IDs; tokens, request/response content and raw
+error bodies are excluded. Dashboard polling uses a per-request ID, while the
+background worker propagates the stable turn trace ID. The latest full Python
+suite passed 613 tests with 18 skipped at 85.93% total coverage; all formatting,
+lint and type checks passed. The TypeScript/dashboard suite passed 127 tests.
+The claim-agent initial configuration now defaults to OpenRouter
+`deepseek/deepseek-v4.1-flash` with low reasoning effort, matching the direct
+claim graph default. The Copilot uses the same model with medium reasoning
+effort. `MODEL_NAME` remains the shared model override; existing versioned
+claim-agent configurations are preserved and can be changed in
+`/configuration`.

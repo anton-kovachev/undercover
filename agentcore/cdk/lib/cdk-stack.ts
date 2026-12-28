@@ -50,12 +50,34 @@ const SETTINGS = [
   "UNDERCOVER_MEMORY_ID",
 ];
 
+const COPILOT_SETTINGS = [
+  "UNDERCOVER_API",
+  "UNDERCOVER_GATEWAY_URL",
+  "AWS_REGION",
+  "MODEL_NAME",
+  "MODEL_TIMEOUT_SECONDS",
+  "UNDERCOVER_COPILOT_MEMORY_BUCKET",
+  "UNDERCOVER_COPILOT_MEMORY_PREFIX",
+  "UNDERCOVER_COPILOT_VECTOR_BUCKET",
+  "UNDERCOVER_COPILOT_VECTOR_INDEX",
+  "UNDERCOVER_COPILOT_EMBEDDING_ENDPOINT",
+  "UNDERCOVER_COPILOT_EMBEDDING_DIMENSION",
+];
+
 const SUMMARY_MEMORY_SETTINGS = [
   "UNDERCOVER_MEMORY_BUCKET",
   "UNDERCOVER_MEMORY_VECTOR_BUCKET",
   "UNDERCOVER_MEMORY_INDEX",
   "UNDERCOVER_MEMORY_ENDPOINT",
   "UNDERCOVER_MEMORY_DIMENSION",
+] as const;
+
+const COPILOT_MEMORY_SETTINGS = [
+  "UNDERCOVER_COPILOT_MEMORY_BUCKET",
+  "UNDERCOVER_COPILOT_MEMORY_PREFIX",
+  "UNDERCOVER_COPILOT_VECTOR_BUCKET",
+  "UNDERCOVER_COPILOT_VECTOR_INDEX",
+  "UNDERCOVER_COPILOT_EMBEDDING_ENDPOINT",
 ] as const;
 
 type RuntimeSettings = Record<string, string | undefined>;
@@ -106,7 +128,12 @@ export class AgentCoreStack extends Stack {
           }),
         ],
       );
-      for (const name of SETTINGS) {
+      const copilot = runtime.name === "copilot";
+      const runtimeSettings = copilot ? COPILOT_SETTINGS : SETTINGS;
+      const grants = copilot
+        ? copilotRuntimePolicyGrants(settings, this.partition, this.account)
+        : runtimePolicyGrants(settings, this.partition, this.account);
+      for (const name of runtimeSettings) {
         const value = settings[name];
         if (value) {
           this.application
@@ -114,11 +141,7 @@ export class AgentCoreStack extends Stack {
             .addEnvironmentVariable(name, value);
         }
       }
-      for (const grant of runtimePolicyGrants(
-        settings,
-        this.partition,
-        this.account,
-      )) {
+      for (const grant of grants) {
         this.application
           .runtime(runtime.name)
           .grant(grant.actions, grant.resources);
@@ -132,8 +155,9 @@ function runtimeSettings(root: string): RuntimeSettings {
   const local = existsSync(localFile)
     ? parseEnv(readFileSync(localFile, "utf8"))
     : {};
+  const names = [...new Set([...SETTINGS, ...COPILOT_SETTINGS])];
   return Object.fromEntries(
-    SETTINGS.map((name) => [name, local[name] ?? process.env[name]]),
+    names.map((name) => [name, local[name] ?? process.env[name]]),
   );
 }
 
@@ -301,6 +325,97 @@ export function runtimePolicyGrants(
   ];
 }
 
+/** Build the Copilot's grants only for its configured handler-memory resources. */
+export function copilotRuntimePolicyGrants(
+  settings: RuntimeSettings,
+  partition: string,
+  account: string,
+): RuntimePolicyGrant[] {
+  const configured = [
+    ...COPILOT_MEMORY_SETTINGS,
+    "UNDERCOVER_COPILOT_EMBEDDING_DIMENSION",
+  ].some((name) => Boolean(settings[name]?.trim()));
+  if (!configured) {
+    return [];
+  }
+  const missing = COPILOT_MEMORY_SETTINGS.filter(
+    (name) => !settings[name]?.trim(),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `Incomplete Copilot memory configuration: ${missing.join(", ")}.`,
+    );
+  }
+
+  const bucket = requireSetting(
+    settings,
+    "UNDERCOVER_COPILOT_MEMORY_BUCKET",
+    /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/,
+  );
+  const prefix = requireSetting(
+    settings,
+    "UNDERCOVER_COPILOT_MEMORY_PREFIX",
+    /^[A-Za-z0-9._/-]+$/,
+  );
+  if (
+    prefix.startsWith("/") ||
+    prefix.split("/").some((part) => !part || part === "." || part === "..") ||
+    prefix.split("/", 1)[0] === "customers"
+  ) {
+    throw new Error("Invalid Copilot handler-memory prefix.");
+  }
+  const vectorBucket = requireSetting(
+    settings,
+    "UNDERCOVER_COPILOT_VECTOR_BUCKET",
+    /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+  );
+  const index = requireSetting(
+    settings,
+    "UNDERCOVER_COPILOT_VECTOR_INDEX",
+    /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
+  );
+  const endpoint = requireSetting(
+    settings,
+    "UNDERCOVER_COPILOT_EMBEDDING_ENDPOINT",
+    /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/,
+  );
+  if (
+    index === settings.UNDERCOVER_MEMORY_INDEX?.trim() ||
+    endpoint === settings.UNDERCOVER_MEMORY_ENDPOINT?.trim()
+  ) {
+    throw new Error("Copilot memory must be separate from claim memory.");
+  }
+  const dimension = settings.UNDERCOVER_COPILOT_EMBEDDING_DIMENSION?.trim();
+  if (dimension && !/^[1-9]\d{0,3}$/.test(dimension)) {
+    throw new Error("Invalid Copilot embedding dimension.");
+  }
+  if (dimension && Number(dimension) > 4096) {
+    throw new Error("Invalid Copilot embedding dimension.");
+  }
+  const region = settings.AWS_REGION?.trim() || "eu-north-1";
+  if (!/^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/.test(region)) {
+    throw new Error("Invalid Runtime setting AWS_REGION.");
+  }
+  return [
+    {
+      actions: ["s3:GetObject", "s3:PutObject"],
+      resources: [`arn:${partition}:s3:::${bucket}/${prefix}/handlers/*`],
+    },
+    {
+      actions: ["s3vectors:PutVectors", "s3vectors:QueryVectors"],
+      resources: [
+        `arn:${partition}:s3vectors:${region}:${account}:bucket/${vectorBucket}/index/${index}`,
+      ],
+    },
+    {
+      actions: ["sagemaker:InvokeEndpoint"],
+      resources: [
+        `arn:${partition}:sagemaker:${region}:${account}:endpoint/${endpoint}`,
+      ],
+    },
+  ];
+}
+
 function requireSetting(
   settings: RuntimeSettings,
   name: string,
@@ -323,7 +438,13 @@ export function stageCode(root: string): string {
   rmSync(staged, { recursive: true, force: true });
   copyCode(join(root, "runtime"), staged);
   copyCode(join(root, "agent"), join(staged, "agent"));
+  copyCode(join(root, "copilot"), join(staged, "copilot"));
   copyBackendHelpers(root, join(staged, "backend"));
+  mkdirSync(join(staged, "backend", "instructions"), { recursive: true });
+  cpSync(
+    join(root, "backend", "instructions", "copilot.md"),
+    join(staged, "backend", "instructions", "copilot.md"),
+  );
   const exported = execFileSync(
     "uv",
     [
@@ -360,12 +481,14 @@ function copyBackendHelpers(root: string, destination: string): void {
     "__init__.py",
     "claim_coordination.py",
     "claims.py",
+    "copilot.py",
     "database.py",
     "documents.py",
     "item_backfill.py",
     "item_memory.py",
     "memory.py",
     "models.py",
+    "observability.py",
     "pg_pool.py",
     "reference.py",
     "work_coordination.py",

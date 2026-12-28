@@ -22,6 +22,10 @@ def test_postgres_schema_creates_all_application_tables() -> None:
         "harness_todos",
         "harness_activity",
         "claim_harness",
+        "copilot_conversations",
+        "copilot_turns",
+        "copilot_steps",
+        "copilot_confirmations",
     ):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in POSTGRES_SCHEMA
 

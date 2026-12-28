@@ -19,6 +19,14 @@ import type {
   ImprovementProposal,
   ImprovementRound,
 } from "./types";
+import type {
+  CopilotConfirmation,
+  CopilotConversation,
+  CopilotConversationDetail,
+  CopilotHandlerIdentity,
+  CopilotStep,
+  CopilotTurn,
+} from "./copilotTypes";
 import { supabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -41,12 +49,42 @@ async function errorMessage(response: Response): Promise<string> {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+interface RequestOptions {
+  refreshIfSoon?: boolean;
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  options: RequestOptions = {},
+): Promise<T> {
   const headers = new Headers(init?.headers);
+  if (path.startsWith("/copilot/")) {
+    headers.set("X-Request-ID", crypto.randomUUID());
+  }
   if (supabase) {
-    const { data } = await supabase.auth.getSession();
-    if (data.session?.access_token) {
-      headers.set("Authorization", `Bearer ${data.session.access_token}`);
+    const { data, error } = await supabase.auth.getSession();
+    if (error) {
+      throw new Error(
+        "Could not read the current sign-in. Please sign in again.",
+      );
+    }
+    let session = data.session;
+    if (
+      options.refreshIfSoon &&
+      session?.expires_at !== undefined &&
+      session.expires_at * 1000 - Date.now() < 20 * 60 * 1000
+    ) {
+      const refreshed = await supabase.auth.refreshSession();
+      if (refreshed.error || !refreshed.data.session) {
+        throw new Error(
+          "Your sign-in could not be renewed. Please sign in again.",
+        );
+      }
+      session = refreshed.data.session;
+    }
+    if (session?.access_token) {
+      headers.set("Authorization", `Bearer ${session.access_token}`);
     }
   }
   const response = await fetch(`/api${path}`, {
@@ -59,13 +97,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-function post<T>(path: string, body?: object): Promise<T> {
-  return request<T>(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+function post<T>(
+  path: string,
+  body?: object,
+  options?: RequestOptions,
+): Promise<T> {
+  return request<T>(
+    path,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    options,
+  );
 }
+
+const copilotPath = (conversationId: string): string =>
+  `/copilot/conversations/${encodeURIComponent(conversationId)}`;
 
 export const api = {
   listClaims: () => request<ClaimSummary[]>("/claims"),
@@ -169,4 +218,36 @@ export const api = {
       approved,
       reason,
     }),
+  getCopilotIdentity: () =>
+    request<CopilotHandlerIdentity>("/copilot/identity"),
+  listCopilotConversations: () =>
+    request<CopilotConversation[]>("/copilot/conversations"),
+  getCopilotConversation: (conversationId: string) =>
+    request<CopilotConversationDetail>(copilotPath(conversationId)),
+  createCopilotConversation: (message: string) =>
+    post<CopilotTurn>(
+      "/copilot/conversations",
+      { message },
+      { refreshIfSoon: true },
+    ),
+  startCopilotTurn: (conversationId: string, message: string) =>
+    post<CopilotTurn>(
+      `${copilotPath(conversationId)}/turns`,
+      { message },
+      { refreshIfSoon: true },
+    ),
+  listCopilotSteps: (conversationId: string, turnId: string) =>
+    request<CopilotStep[]>(
+      `${copilotPath(conversationId)}/turns/${encodeURIComponent(turnId)}/steps`,
+    ),
+  answerCopilotConfirmation: (
+    conversationId: string,
+    confirmationId: string,
+    accepted: boolean,
+  ) =>
+    post<CopilotConfirmation>(
+      `${copilotPath(conversationId)}/confirmations/${encodeURIComponent(confirmationId)}`,
+      { accepted },
+      { refreshIfSoon: true },
+    ),
 };

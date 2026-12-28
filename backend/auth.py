@@ -1,5 +1,7 @@
 """Authentication and handler authorization for dashboard actions."""
 
+import logging
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -8,7 +10,10 @@ from fastapi import HTTPException, Request
 from jwt import PyJWKClient
 
 from backend.models import Handler
+from backend.observability import log_event
 from backend.reference import HandlerRepository
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -33,7 +38,11 @@ def get_current_handler(
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(401, "A signed-in handler is required")
-    claims = _decode_token(token, settings.supabase_url, settings.auth_jwt_secret)
+    try:
+        claims = _decode_token(token, settings.supabase_url, settings.auth_jwt_secret)
+    except HTTPException as error:
+        _log_copilot_auth_failure(request, error)
+        raise
     email = claims.get("email")
     if not isinstance(email, str) or not email:
         raise HTTPException(401, "The access token has no handler email")
@@ -83,6 +92,47 @@ def _decode_token(token: str, supabase_url: str, jwt_secret: str) -> dict[str, o
         raise
     except (jwt.PyJWTError, ValueError) as error:
         raise HTTPException(401, "The access token is invalid") from error
+
+
+def _log_copilot_auth_failure(request: Request, error: HTTPException) -> None:
+    if not request.url.path.startswith("/api/copilot/"):
+        return
+    route = getattr(request.scope.get("route"), "path", "/api/copilot")
+    trace_id = request.headers.get("x-copilot-trace-id")
+    request_id = request.headers.get("x-request-id")
+    if not isinstance(trace_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", trace_id):
+        trace_id = None
+    if not isinstance(request_id, str) or not re.fullmatch(
+        r"[a-fA-F0-9-]{36}", request_id
+    ):
+        request_id = None
+    log_event(
+        logger,
+        logging.WARNING,
+        "copilot_auth_rejected",
+        source=(
+            "copilot_worker" if trace_id else "dashboard" if request_id else "unknown"
+        ),
+        route=route if isinstance(route, str) else "/api/copilot",
+        trace_id=trace_id,
+        request_id=request_id,
+        status_code=error.status_code,
+        reason=_jwt_failure_category(error.__cause__),
+    )
+
+
+def _jwt_failure_category(error: BaseException | None) -> str:
+    if isinstance(error, jwt.ExpiredSignatureError):
+        return "expired"
+    if isinstance(error, jwt.InvalidSignatureError):
+        return "invalid_signature"
+    if isinstance(error, jwt.InvalidAudienceError):
+        return "invalid_audience"
+    if isinstance(error, jwt.InvalidIssuerError):
+        return "invalid_issuer"
+    if isinstance(error, jwt.DecodeError):
+        return "malformed"
+    return "invalid_token"
 
 
 @lru_cache(maxsize=4)

@@ -56,6 +56,23 @@ def test_invalid_payloads_refused(client: TestClient, body: dict[str, Any]) -> N
     assert "secret" not in response.text
 
 
+def test_copilot_operations_are_served_by_the_separate_copilot_runtime(
+    client: TestClient,
+) -> None:
+    response = client.post(
+        "/invocations",
+        json={
+            "operation": "run_copilot_turn",
+            "bearer_token": "ephemeral-handler-token",
+            "conversation_id": "00000000-0000-4000-8000-000000000001",
+            "turn_id": "turn-1",
+            "message": "Read the queue",
+        },
+    )
+    assert response.status_code == 400
+    assert "Unknown operation" in response.text
+
+
 def test_health_initialization_retries(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -73,6 +73,64 @@ def test_handler_action_rejects_agent_key_alone(auth_client: TestClient) -> None
     assert response.status_code == 401
 
 
+def test_invalid_copilot_token_logs_safe_auth_category(
+    auth_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("WARNING")
+    invalid_token = jwt.encode(
+        {
+            "sub": "user-1",
+            "email": "dana.whitfield@undercover.example",
+            "aud": "authenticated",
+        },
+        "wrong-secret",
+        algorithm="HS256",
+    )
+    request_id = "123e4567-e89b-12d3-a456-426614174000"
+
+    response = auth_client.get(
+        "/api/copilot/identity",
+        headers={
+            "Authorization": f"Bearer {invalid_token}",
+            "X-Request-ID": request_id,
+        },
+    )
+
+    assert response.status_code == 401
+    assert "copilot_auth_rejected" in caplog.text
+    assert "invalid_signature" in caplog.text
+    assert request_id in caplog.text
+    assert invalid_token not in caplog.text
+
+
+def test_expired_copilot_token_is_distinguished_in_auth_logs(
+    auth_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("WARNING")
+    expired_token = jwt.encode(
+        {
+            "sub": "user-1",
+            "email": "dana.whitfield@undercover.example",
+            "aud": "authenticated",
+            "exp": 1,
+        },
+        "test-secret",
+        algorithm="HS256",
+    )
+
+    response = auth_client.get(
+        "/api/copilot/identity",
+        headers={"Authorization": f"Bearer {expired_token}"},
+    )
+
+    assert response.status_code == 401
+    assert "copilot_auth_rejected" in caplog.text
+    assert '"reason":"expired"' in caplog.text
+    assert expired_token not in caplog.text
+
+
 def test_capped_dispatch_requires_a_signed_in_handler(auth_client: TestClient) -> None:
     path = "/api/dispatches/capped"
     assert auth_client.post(path, json={"claim_cap": 1}).status_code == 401

@@ -8,6 +8,7 @@ const { transformAgentCoreJson } = require("@aws/agentcore-cdk");
 
 const {
   AgentCoreStack,
+  copilotRuntimePolicyGrants,
   gatewayResource,
   runtimePolicyGrants,
   stageCode,
@@ -27,9 +28,19 @@ const summarySettings = {
   UNDERCOVER_MEMORY_DIMENSION: "384",
 };
 
+const copilotMemorySettings = {
+  UNDERCOVER_COPILOT_MEMORY_BUCKET: "undercover-copilot-memory-fixture",
+  UNDERCOVER_COPILOT_MEMORY_PREFIX: "copilot/handler",
+  UNDERCOVER_COPILOT_VECTOR_BUCKET: "undercover-copilot-vectors-fixture",
+  UNDERCOVER_COPILOT_VECTOR_INDEX: "handler-facts",
+  UNDERCOVER_COPILOT_EMBEDDING_ENDPOINT: "copilot-embedding-fixture",
+  UNDERCOVER_COPILOT_EMBEDDING_DIMENSION: "1024",
+};
+
 const runtimeSmoke = `
 import importlib
 import os
+import runpy
 import socket
 import time
 from contextlib import contextmanager, nullcontext
@@ -42,7 +53,10 @@ from backend.workflow import WorkflowError
 os.environ.update({
     "AWS_REGION": "eu-north-1",
     "DURABLE_CHECKPOINTER": "memory",
-    "UNDERCOVER_API_KEY": "runtime-package-stand-in",
+    "OPENROUTER_API_KEY": "runtime-package-stand-in",
+    "PYTHON_DOTENV_DISABLED": "1",
+    "UNDERCOVER_API": "http://127.0.0.1:8000",
+    "UNDERCOVER_GATEWAY_URL": "https://fixture-gateway.gateway.bedrock-agentcore.eu-north-1.amazonaws.com/mcp",
     "UNDERCOVER_MEMORY_BUCKET": "undercover-fixture",
     "UNDERCOVER_MEMORY_VECTOR_BUCKET": "undercover-vectors-fixture",
     "UNDERCOVER_MEMORY_INDEX": "claim-summaries",
@@ -50,6 +64,10 @@ os.environ.update({
     "UNDERCOVER_MEMORY_DIMENSION": "2",
     "UNDERCOVER_ITEM_MEMORY_INDEX": "claim-items",
 })
+for name in list(os.environ):
+    if name.startswith("AGENTCORE_CREDENTIAL_") and name.endswith("_NAME"):
+        os.environ.pop(name)
+os.environ.pop("UNDERCOVER_API_KEY", None)
 
 modules = (
     "main",
@@ -63,6 +81,13 @@ modules = (
     "agent.improver",
     "agent.item_backfill",
     "agent.reconcile",
+    "copilot.entrypoint",
+    "copilot.graph",
+    "copilot.api",
+    "backend.observability",
+    "copilot.tools",
+    "copilot.context",
+    "copilot.memory",
 )
 
 def deny_network(*_args, **_kwargs):
@@ -87,6 +112,11 @@ with (
 ):
     for module in modules:
         importlib.import_module(module)
+    copilot_app = importlib.import_module("copilot.entrypoint")
+    assert copilot_app.invoke({"operation": "health"}) == {"healthy": True}
+    assert "UNDERCOVER_API_KEY" not in os.environ
+    bootstrap = runpy.run_path("copilot.py", run_name="copilot_package_check")
+    assert bootstrap["app"] is copilot_app.app
     assert importlib.import_module("agent.memory").memory_from_env() is not None
     assert importlib.import_module("agent.item_memory").item_memory_from_env() is not None
     assert len(sessions) == 2
@@ -169,6 +199,66 @@ except WorkflowError as error:
 
 test("memory IAM grants are absent when memory is disabled", () => {
   assert.deepEqual(runtimePolicyGrants({}, "aws", "123456789012"), []);
+  assert.deepEqual(copilotRuntimePolicyGrants({}, "aws", "123456789012"), []);
+});
+
+test("Copilot IAM grants are restricted to its handler-memory resources", () => {
+  assert.deepEqual(
+    copilotRuntimePolicyGrants(copilotMemorySettings, "aws", "123456789012"),
+    [
+      {
+        actions: ["s3:GetObject", "s3:PutObject"],
+        resources: [
+          "arn:aws:s3:::undercover-copilot-memory-fixture/copilot/handler/handlers/*",
+        ],
+      },
+      {
+        actions: ["s3vectors:PutVectors", "s3vectors:QueryVectors"],
+        resources: [
+          "arn:aws:s3vectors:eu-north-1:123456789012:bucket/undercover-copilot-vectors-fixture/index/handler-facts",
+        ],
+      },
+      {
+        actions: ["sagemaker:InvokeEndpoint"],
+        resources: [
+          "arn:aws:sagemaker:eu-north-1:123456789012:endpoint/copilot-embedding-fixture",
+        ],
+      },
+    ],
+  );
+  assert.throws(
+    () =>
+      copilotRuntimePolicyGrants(
+        { UNDERCOVER_COPILOT_MEMORY_BUCKET: "partial-bucket" },
+        "aws",
+        "123456789012",
+      ),
+    /UNDERCOVER_COPILOT_MEMORY_PREFIX/,
+  );
+  assert.throws(
+    () =>
+      copilotRuntimePolicyGrants(
+        {
+          ...copilotMemorySettings,
+          UNDERCOVER_COPILOT_MEMORY_PREFIX: "customers",
+        },
+        "aws",
+        "123456789012",
+      ),
+    /prefix/,
+  );
+  assert.throws(
+    () =>
+      copilotRuntimePolicyGrants(
+        {
+          ...copilotMemorySettings,
+          UNDERCOVER_COPILOT_EMBEDDING_DIMENSION: "4097",
+        },
+        "aws",
+        "123456789012",
+      ),
+    /dimension/,
+  );
 });
 
 test("Gateway resource is derived from the configured endpoint", () => {
@@ -323,6 +413,17 @@ test("deployment package includes runtime, agent, and only required backend help
       "agent/service.py",
       "agent/claim_lease.py",
       "agent/memory.py",
+      "copilot.py",
+      "copilot/__init__.py",
+      "copilot/entrypoint.py",
+      "copilot/api.py",
+      "copilot/context.py",
+      "copilot/graph.py",
+      "copilot/iam.py",
+      "copilot/memory.py",
+      "copilot/tools.py",
+      "backend/copilot.py",
+      "backend/instructions/copilot.md",
       "backend/__init__.py",
       "backend/claim_coordination.py",
       "backend/claims.py",
@@ -434,11 +535,22 @@ test("synthesis omits the empty static policy and attaches only the configured G
     new AgentCoreStack(app, "RuntimePolicySynthesis", {
       env: { account: "123456789012", region: "eu-north-1" },
       application,
-      settingsOverride: gatewaySettings,
+      settingsOverride: {
+        ...gatewaySettings,
+        ...summarySettings,
+        ...copilotMemorySettings,
+      },
     });
     const assembly = app.synth();
     const templatePath = path.join(outdir, assembly.stacks[0].templateFile);
     const template = JSON.parse(readFileSync(templatePath, "utf8"));
+    const runtimes = Object.values(template.Resources).filter(
+      (resource) => resource.Type === "AWS::BedrockAgentCore::Runtime",
+    );
+    assert.equal(runtimes.length, 2);
+    assert.ok(
+      runtimes.every((runtime) => runtime.Properties.PlatformVersion === "V2"),
+    );
     const policies = Object.values(template.Resources)
       .filter(
         (resource) =>
@@ -468,6 +580,17 @@ test("synthesis omits the empty static policy and attaches only the configured G
     const gatewayResource = JSON.stringify(gatewayStatement.Resource);
     assert.match(gatewayResource, /fixture-gateway/);
     assert.doesNotMatch(gatewayResource, /\*/);
+    const serializedPolicies = JSON.stringify(policies);
+    for (const resourceFragment of [
+      "s3:::undercover-memory-fixture/customers/*/claim/*",
+      "s3:::undercover-memory-fixture/customers/*/items/*",
+      "s3vectors:eu-north-1:123456789012:bucket/undercover-vectors-fixture/index/claim-summaries",
+      "s3:::undercover-copilot-memory-fixture/copilot/handler/handlers/*",
+      "s3vectors:eu-north-1:123456789012:bucket/undercover-copilot-vectors-fixture/index/handler-facts",
+      "sagemaker:eu-north-1:123456789012:endpoint/copilot-embedding-fixture",
+    ]) {
+      assert.equal(serializedPolicies.split(resourceFragment).length - 1, 1);
+    }
   } finally {
     rmSync(outdir, { recursive: true, force: true });
     rmSync(staged, { recursive: true, force: true });

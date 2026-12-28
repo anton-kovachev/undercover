@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 from botocore.exceptions import (
+    ClientError,
     EndpointConnectionError,
     NoCredentialsError,
     ReadTimeoutError,
@@ -38,6 +39,129 @@ def test_local_invocation_sends_bearer_and_payload(
 
     local_transport(monkeypatch, handle)
     assert invocation.invoke_agent({"operation": "resume_claim"}) == {"accepted": True}
+
+
+def _copilot_payload() -> dict[str, object]:
+    return {
+        "operation": "run_copilot_turn",
+        "bearer_token": "handler-token",
+        "conversation_id": "00000000-0000-4000-8000-000000000001",
+        "turn_id": "00000000-0000-4000-8000-000000000002",
+        "message": "Read the queue",
+    }
+
+
+def test_local_copilot_invocation_uses_loopback_transport_without_agent_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "127.0.0.1"
+        assert request.url.port == 8081
+        assert "authorization" not in request.headers
+        assert "x-api-key" not in request.headers
+        assert json.loads(request.content) == _copilot_payload()
+        return httpx.Response(200, json={"accepted": True})
+
+    client = httpx.Client
+    monkeypatch.delenv("UNDERCOVER_COPILOT_RUNTIME", raising=False)
+    monkeypatch.setenv("UNDERCOVER_COPILOT", "http://127.0.0.1:8081")
+    monkeypatch.setattr(
+        invocation.httpx,
+        "Client",
+        lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    assert invocation.invoke_copilot(_copilot_payload()) == {"accepted": True}
+
+
+def test_copilot_runtime_uses_conversation_session_and_retries_only_safe_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    responses = [
+        ClientError(
+            {
+                "Error": {
+                    "Code": "RetryableConflictException",
+                    "Message": "session lifecycle conflict",
+                },
+                "ResponseMetadata": {"HTTPStatusCode": 409},
+            },
+            "InvokeAgentRuntime",
+        ),
+        {"response": io.BytesIO(b'{"accepted":true}')},
+    ]
+
+    class Client:
+        def invoke_agent_runtime(self, **kwargs: Any) -> dict[str, Any]:
+            calls.append(kwargs)
+            result = responses.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    def client(service: str, **kwargs: Any) -> Client:
+        assert service == "bedrock-agentcore"
+        assert kwargs["region_name"] == "eu-north-1"
+        assert kwargs["config"].retries == {"total_max_attempts": 1}
+        return Client()
+
+    monkeypatch.setenv("UNDERCOVER_COPILOT_RUNTIME", "arn:copilot")
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.setattr(invocation.boto3, "client", client)
+    assert invocation.invoke_copilot(_copilot_payload()) == {"accepted": True}
+    assert len(calls) == 2
+    assert all(
+        call["runtimeSessionId"] == _copilot_payload()["conversation_id"]
+        for call in calls
+    )
+    assert all(json.loads(call["payload"]) == _copilot_payload() for call in calls)
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (
+            ClientError(
+                {
+                    "Error": {
+                        "Code": "InternalServerException",
+                        "Message": "unknown delivery state",
+                    },
+                    "ResponseMetadata": {"HTTPStatusCode": 500},
+                },
+                "InvokeAgentRuntime",
+            ),
+            invocation.AgentDeliveryUncertain,
+        ),
+        (
+            ReadTimeoutError(endpoint_url="https://fixture", error="timeout"),
+            invocation.AgentDeliveryUncertain,
+        ),
+    ],
+)
+def test_copilot_runtime_does_not_replay_uncertain_delivery(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, expected: type[Exception]
+) -> None:
+    calls = 0
+
+    class Client:
+        def invoke_agent_runtime(self, **_kwargs: Any) -> None:
+            nonlocal calls
+            calls += 1
+            raise failure
+
+    monkeypatch.setenv("UNDERCOVER_COPILOT_RUNTIME", "arn:copilot")
+    monkeypatch.setattr(invocation.boto3, "client", lambda *args, **kwargs: Client())
+    with pytest.raises(expected):
+        invocation.invoke_copilot(_copilot_payload())
+    assert calls == 1
+
+
+def test_copilot_invocation_rejects_runtime_incompatible_session_ids() -> None:
+    payload = _copilot_payload()
+    payload["conversation_id"] = "short"
+    with pytest.raises(invocation.AgentDeliveryError, match="conversation ID"):
+        invocation.invoke_copilot(payload)
 
 
 def test_claim_runner_sends_only_saved_claim_id_for_resume(

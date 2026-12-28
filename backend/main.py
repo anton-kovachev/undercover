@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
+from backend import invocation
 from backend.database import Database
 from backend.dependencies import SharedAccessDep
 from backend.routes import (
@@ -26,6 +27,7 @@ from backend.routes import (
     breakers,
     claims,
     configuration,
+    copilot,
     dispatches,
     evaluations,
     harness,
@@ -132,9 +134,12 @@ def create_app(  # noqa: C901, PLR0915
     app.state.resume_runner = resume_runner or (
         resume_durable_agent if app.state.durable else None
     )
+    app.state.copilot_turn_runner = invocation.invoke_copilot
+    app.state.copilot_resumer = invocation.invoke_copilot
     app.include_router(harness.router)
     app.include_router(breakers.router)
     app.include_router(claims.router)
+    app.include_router(copilot.router)
     app.include_router(configuration.router)
     app.include_router(reference.router)
     app.include_router(workflow.router)

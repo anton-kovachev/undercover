@@ -50,6 +50,22 @@ fresh attempt.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The agent must never see them.
 - Amounts are in US dollars.
 
+## Pilot success criteria
+
+The pilot is measured on the whole held-out evaluation set:
+
+1. At least 70% of claims are handled straight through, using the
+   evaluation's `straight_through_rate`.
+2. Accuracy is at least the objective in Settings, using the evaluation's
+   `accuracy` measure.
+3. Every live-queue payment above the approval limit has a handler's sign-off.
+   If no such payment has been made, this criterion is met and the report says
+   that no over-limit payments exist.
+
+The backend computes these figures from completed evaluation measures,
+Settings and payment/sign-off records. The agent may explain the results but
+must not invent or calculate the reported figures.
+
 ## Our records
 
 Everything is in `data/`, described in `data/README.md`: the claims queue, the policies, the customers, the plans, the handlers, the policy wording and the claims manual. The held-out claims in `data/evals/` are for checking the agent later and stay out of the queue.

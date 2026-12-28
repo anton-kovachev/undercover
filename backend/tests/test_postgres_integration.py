@@ -29,6 +29,7 @@ from agent.graph import run_durable
 from agent.screening import Screening, ScreeningOutcome
 from backend import invocation
 from backend.claims import ClaimRepository, EventRepository, SourceRepository
+from backend.copilot import CopilotRepository
 from backend.database import Database
 from backend.item_backfill import BackfillResult, ItemBackfillRepository
 from backend.item_memory import ItemMemoryRepository, screening_fingerprint
@@ -756,3 +757,19 @@ def test_the_shared_pool_blocks_rather_than_errors_past_its_budget(
 
     assert errors == []
     assert peak <= MAX_POOL_SIZE
+
+
+def test_copilot_conversation_survives_postgres_schema_reapplication(
+    postgres_db: Database,
+) -> None:
+    turn = CopilotRepository(postgres_db).create_conversation(
+        "HND-01", "What needs me today?"
+    )
+
+    reopened = Database(DATABASE_URL, durable=True)
+    conversation = CopilotRepository(reopened).get_conversation(
+        "HND-01", turn.conversation_id
+    )
+
+    assert conversation.turns[0].turn_id == turn.turn_id
+    assert conversation.turns[0].status == "working"
