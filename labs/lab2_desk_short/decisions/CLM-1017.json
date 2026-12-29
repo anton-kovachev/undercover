@@ -1,0 +1,40 @@
+{
+  "claim_id": "CLM-1017",
+  "decision": "refer",
+  "payout": 0,
+  "currency": "USD",
+  "payout_if_documents_received": 420.00,
+  "calculation": [
+    "Benefit: Baggage and Personal Effects - theft. Plan: Economy (per-item limit $150, baggage maximum $750, deductible $100). No add-ons, so Electronics Plus does not apply and the per-item limit stays $150.",
+    "Step 1 - each item at the amount claimed or the per-item limit, whichever is lower:",
+    "  Backpack (luggage), claimed $90 -> min(90, 150) = $90",
+    "  Tablet (electronics), claimed $450 -> min(450, 150) = $150",
+    "  Rain jacket (clothing), claimed $160 -> min(160, 150) = $150",
+    "  Sunglasses (personal item), claimed $130 -> min(130, 150) = $130",
+    "  Subtotal = 90 + 150 + 150 + 130 = $520",
+    "Step 2 - deduct any carrier or other party reimbursement: none on file = $0",
+    "Step 3 - deduct the Economy deductible once per claim: 520 - 100 = $420",
+    "Step 4 - cap at the baggage maximum of $750: $420 is below the cap, so payable = $420",
+    "Note: the $420 assumes proof of value is also provided for the sunglasses ($130, above the $100 threshold). If no proof of value is received for the sunglasses, that line is excluded and the payable would be (90 + 150 + 150) - 100 = $290.",
+    "Payout of $420 is below the $1,000 payment-authority limit, so no sign-off would be needed once the documents are received."
+  ],
+  "sections_relied_on": [
+    "Policy wording 2026.1, Baggage - Documentation (theft: police report within 24 hours; proof of value for items above $100)",
+    "Policy wording 2026.1, Payment steps 1-4",
+    "Policy wording 2026.1, Limits table (Economy per-item limit $150, baggage maximum $750, deductible $100)",
+    "Claims manual 2026.2, section 5 (missing required document -> refer with a named document request; a required step that was never taken -> decline)",
+    "Claims manual 2026.2, section 6 (working out the payout)",
+    "Claims manual 2026.2, section 7 (theft from the person is never unattended belongings)"
+  ],
+  "reason": "The theft of the backpack by a scooter rider is a theft from the person, so it is covered and is not caught by the unattended-belongings exclusion. The incident falls inside the covered trip and the claim was filed within 90 days. However, the required police report for a theft is not on file - the customer says she made the report to the Carabinieri but has not yet sent it. Because the report was in fact made (the required step was taken) and only the document is missing, this is a document request, not a decline, so the claim is referred. Once the police report (and proof of value for the sunglasses) arrives, the claim would be payable at $420."
+  ,
+  "documents_required": [
+    "The police report of the theft made to the Carabinieri in Naples on or about 15 July 2026 (the report made within 24 hours of the theft). An Italian-language report is fine; a photo or scan of it is acceptable. Please send it by uploading it to your claim at the UnderCover claims portal or by replying to this email with it attached.",
+    "Proof of value for the sunglasses claimed at $130 - a purchase receipt, card statement or, if replaced, the receipt for the replacement. (The receipts already supplied cover the tablet, the rain jacket and the backpack.)"
+  ],
+  "document_request_deadline_days": 30,
+  "referred_to": "Claims handler review - document request (baggage theft)",
+  "decided_by": "UnderCover Claims Platform (automated decision, wording 2026.1 / manual 2026.2)",
+  "decided_on": "2026-07-24",
+  "customer_letter": "Dear Emily,\n\nThank you for your claim for the backpack that was snatched in Naples on 14 July. I'm sorry that happened to you - being robbed on the way back to your hostel is a frightening thing to go through.\n\nWe can cover theft under your policy, and your trip dates and filing date are all fine. There is just one thing we need before we can pay: the police report from the Carabinieri. We can see from your note that you made the report the next morning, but the report itself was not attached to your claim. Could you please send us a copy - a photo or scan is fine, and it can stay in Italian? You can upload it to your claim in the UnderCover portal or simply reply to this email with it attached.\n\nWhile you're looking, it would also help to have proof of value for the sunglasses (a receipt or card statement), since they are claimed at $130. We already have the receipts for the tablet, the rain jacket and the backpack.\n\nOnce we receive the police report, the claim looks payable at $420, worked out as follows:\n  Backpack: $90\n  Tablet: $150 (capped at your plan's $150 per-item limit)\n  Rain jacket: $150 (capped at the $150 per-item limit)\n  Sunglasses: $130\n  Subtotal: $520\n  Less your $100 deductible: $420\n\nWe'll hold your claim open for 30 days while we wait for the report. If anything is unclear, please just reply.\n\nWarm regards,\nUnderCover Travel Insurance Claims"
+}

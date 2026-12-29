@@ -84,3 +84,4 @@ Thumbs.db
 qdrant_data/
 # Lab memory state
 labs/.week3day3_memory.json
+labs/.week3day5_copilot_memory.json

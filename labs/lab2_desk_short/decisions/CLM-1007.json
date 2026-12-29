@@ -1,0 +1,30 @@
+{
+  "claim_id": "CLM-1007",
+  "decision": "approve",
+  "payout": 50.00,
+  "calculation": [
+    "Incident date 2026-07-13 falls inside the covered trip (2026-07-10 to 2026-07-17); claim filed 2026-07-22, within 90 days of the incident.",
+    "Benefit: Baggage and Personal Effects - accidental damage (wording 'Baggage': covers loss, theft or accidental damage during trip).",
+    "Step 1 - Item at amount claimed or per-item limit, whichever is lower: Economy per-item limit is $150, claimed $1,099.00 -> $150.00.",
+    "Step 2 - Subtract carrier/other party reimbursement: none paid -> $150.00.",
+    "Step 3 - Subtract deductible: Economy deductible is $100, applies once per claim to Baggage -> $150.00 - $100.00 = $50.00.",
+    "Step 4 - Cap at benefit maximum: Economy Baggage maximum is $750 -> $50.00.",
+    "Payout = $50.00. No Electronics Plus add-on is listed on POL-2007, so the per-item limit stays at $150.",
+    "Payout is below $1,000, so no handler sign-off is required."
+  ],
+  "sections_replied_on": [
+    "Policy Wording 2026.1 - Baggage (covers accidental damage during trip; per-item limit; documentation: repair estimate or statement it cannot be repaired; deductions; Economy per-item limit $150, deductible $100, Baggage maximum $750)",
+    "Policy Wording 2026.1 - Payment steps 1-4",
+    "Claims Manual 2026.2 - section 4 (working order), section 5 (required documents for accidental damage), section 6 (working out the payout), section 9 (repeat claims), section 3 (payment authority)"
+  ],
+  "reason": "The phone was accidentally damaged during the covered trip and the required documents (repair shop statement that it cannot be repaired, and the replacement receipt as proof of value) are on file. POL-2007 is an Economy plan with no Electronics Plus add-on, so the per-item limit is $150; after the $100 Economy deductible the payable amount is $50.00, which is under the $750 Baggage maximum.",
+  "documents_checked": [
+    "Repair shop report (Mobilkliniken, 2026-07-14): liquid damage, beyond economical repair - satisfies the accidental damage documentation requirement.",
+    "Replacement receipt (Elektronikhuset, 2026-07-14): $1,099.00 - proof of replacement cost."
+  ],
+  "claim_history": "Customer has no previous claims; this is a first claim, so no Special Investigations referral under section 9.",
+  "decided_by": "automated claims system (UnderCover claims handler decision engine)",
+  "decided_on": "2026-07-22",
+  "sign_off_required": false,
+  "customer_letter": "Dear Greg,\n\nThank you for your claim. We are approving it and paying $50.00.\n\nHere is how we worked out the amount:\n- Your smartphone, claimed at $1,099.00: your Economy plan has a per-item limit of $150.00, so we count it at $150.00.\n- Nothing has been paid by another party, so nothing is deducted there.\n- Your Economy deductible of $100.00 comes off once per claim: $150.00 - $100.00 = $50.00.\n- That is under your plan's $750.00 baggage maximum, so the payout is $50.00.\n\nWe are sorry about the shower mishap, and we hope the rest of your Stockholm trip was kinder to you. The payment will follow shortly.\n\nKind regards,\nUnderCover Travel Insurance Claims"
+}

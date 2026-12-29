@@ -1,0 +1,72 @@
+{
+  "claim_id": "CLM-1021",
+  "decision": "approve",
+  "payout": 825.00,
+  "calculation": [
+    {
+      "item": "Noise-canceling headphones",
+      "amount_claimed": 429.00,
+      "per_item_limit": 300.00,
+      "limit_basis": "Premium ordinary per-item limit ($300). Headphones are NOT named in the Electronics Plus add-on, so the raised $1,200 limit does not apply.",
+      "eligible_amount": 300.00,
+      "proof_of_value": "Receipt on file (Soundstage Audio, $429.00, 2025-12-03)"
+    },
+    {
+      "item": "E-reader",
+      "amount_claimed": 180.00,
+      "per_item_limit": 1200.00,
+      "limit_basis": "Electronics Plus add-on raises the per-item limit to $1,200 for e-readers.",
+      "eligible_amount": 180.00,
+      "proof_of_value": "Receipt on file (Lakeview Books and Tech, $180.00, 2026-01-22)"
+    },
+    {
+      "item": "Handheld game console",
+      "amount_claimed": 399.00,
+      "per_item_limit": 300.00,
+      "limit_basis": "Premium ordinary per-item limit ($300). A game console is NOT named in the Electronics Plus add-on, so the raised $1,200 limit does not apply.",
+      "eligible_amount": 300.00,
+      "proof_of_value": "Receipt on file (Arcade Row Games, $399.00, 2026-03-14)"
+    },
+    {
+      "item": "Canvas and leather tote bag",
+      "amount_claimed": 95.00,
+      "per_item_limit": 300.00,
+      "limit_basis": "Premium ordinary per-item limit ($300); claimed amount is lower.",
+      "eligible_amount": 95.00,
+      "proof_of_value": "No receipt; at $100 or less the customer's own list is sufficient (it is a gift)"
+    },
+    {
+      "step": "Subtotal of eligible items",
+      "amount": 875.00
+    },
+    {
+      "step": "Less any carrier / other party reimbursement",
+      "amount": -0.00,
+      "note": "No carrier, hotel or other party paid anything for this loss."
+    },
+    {
+      "step": "Less Premium deductible (once per claim, Baggage only)",
+      "amount": -50.00
+    },
+    {
+      "step": "Cap at Baggage maximum for Premium",
+      "amount": 1500.00,
+      "note": "Result $825.00 is below the $1,500 maximum, so no further reduction."
+    }
+  ],
+  "payout_total": 825.00,
+  "sections_relied_on": [
+    "Policy wording (2026.1) - Baggage: covers loss, theft or accidental damage during trip; per-item limit; subtract carrier reimbursement; Premium Baggage maximum $1,500; Premium per-item limit $300; Premium deductible $50 once per claim.",
+    "Policy wording (2026.1) - Add-ons / Electronics Plus: 'Per-item limit raised to $1,200 for phones, tablets, laptops, cameras, lenses, e-readers, smartwatches only.'",
+    "Policy wording (2026.1) - Payment steps 1-4.",
+    "Claims manual 2026.2 - section 5 (theft: police report within 24 hours; proof of value for items above $100; own list sufficient at $100 or less), section 6 (payout order), section 7 (unattended belongings - theft from the person is never unattended)."
+  ],
+  "reason": "The tote bag was snatched from the customer's shoulder in Buenos Aires on 2026-07-06, inside the covered trip (2026-07-02 to 2026-07-12), and the theft was reported to the tourist police the same day, within the 24-hour rule; the claim was filed 9 days after the incident, well within the 90-day window. Under the Baggage benefit the eligible amount for each item is the amount claimed or the per-item limit, whichever is lower: the Premium ordinary per-item limit of $300 applies to the headphones ($429) and the game console ($399) because neither device type is named in the Electronics Plus add-on, while the e-reader ($180) gets the raised $1,200 limit it is named for, and the tote ($95) sits below both its limit and the $100 proof threshold. That gives $875, no other party paid anything, and the single $50 Premium deductible comes off, for a payout of $825, within the $1,500 Baggage maximum. A snatch from the person is expressly not a case of unattended belongings (manual section 7), and the receipts supplied satisfy proof of value for the three electronics.",
+  "decision_made_by": "UnderCover claims handler (automated decision, manual 2026.2)",
+  "decision_date": "2026-07-15",
+  "sign_off": {
+    "required": false,
+    "note": "Payout of $825.00 is at or below the $1,000 payment authority limit, so no additional handler sign-off is required."
+  },
+  "customer_letter": "Dear Ms Fontaine,\n\nThank you for your claim. We are approving it, and we will pay you $825.00.\n\nYou told us your tote bag was snatched from your shoulder on Avenida Santa Fe on July 6, and you reported it to the tourist police that afternoon. We cover theft during your trip, so we are pleased to help.\n\nHere is how we worked out the amount. We pay the amount you claimed for an item, or the per-item limit for your plan, whichever is lower.\n\n- Noise-canceling headphones, claimed $429.00: your plan's usual per-item limit of $300.00 applies because headphones are not one of the device types the Electronics Plus add-on raises the limit for, so we count $300.00.\n- E-reader, claimed $180.00: the Electronics Plus add-on raises the limit to $1,200 for e-readers, so we count the full $180.00.\n- Handheld game console, claimed $399.00: the usual per-item limit of $300.00 applies because a game console is not one of the device types named in the add-on, so we count $300.00.\n- Canvas and leather tote bag, claimed $95.00: we count the full $95.00.\n\nThat comes to $875.00. Nothing has been paid by an airline or anyone else, so we then take off your $50.00 plan deductible once. The result is $825.00, which is within your plan's baggage maximum.\n\nWe are sorry this happened on your trip, and we hope the rest of your time in Buenos Aires was happier. If you have any questions, just reply to this message.\n\nWarm regards,\nUnderCover Travel Insurance Claims"
+}

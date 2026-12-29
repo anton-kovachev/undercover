@@ -206,6 +206,8 @@ notice on held claims (component tests only; Playwright not run). `npm run seed`
 reloads the database from `data/` and `context/`. `labs/week3day3.ipynb` Part 4-6 now use the S3 memory with SageMaker
 (`labs/week3day3_memory.py`, offline-tested with stub clients). Not done: Playwright/Cypress runs
 and any live Gateway/AWS/SageMaker check.
+The Day 3 lab can create a tracked SageMaker execution role and serverless TEI
+endpoint with a pinned model revision; its opt-in memory teardown removes the role.
 
 ## Week 3 S3 memory replacement
 
