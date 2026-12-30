@@ -14,7 +14,7 @@ from backend.copilot import CopilotHandlerIdentity
 from backend.observability import log_event
 
 DEFAULT_APP_URL = "http://127.0.0.1:8000"
-REQUEST_TIMEOUT_SECONDS = 30
+REQUEST_TIMEOUT_SECONDS = 180
 MAX_ERROR_LENGTH = 1000
 SERVER_ERROR = 500
 MINIMUM_API_PATH_SEGMENTS = 3
